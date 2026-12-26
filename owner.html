@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Owner Dashboard (Prototype) — Champaran Kitchen</title>
+
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Lora:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Source+Sans+3:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+
+    <link rel="stylesheet" href="css/styles.css" />
+    <link rel="stylesheet" href="css/owner.css" />
+  </head>
+  <body class="owner-body">
+    <a class="skip-link" href="#owner-main">Skip to dashboard</a>
+
+    <header class="site-header">
+      <div class="container header-inner">
+        <a class="brand" href="index.html" aria-label="Champaran Kitchen customer site">
+          <svg
+            class="brand-mark"
+            width="28"
+            height="28"
+            viewBox="0 0 28 28"
+            fill="none"
+            aria-hidden="true"
+          >
+            <circle cx="14" cy="14" r="12" stroke="currentColor" stroke-width="1.4" />
+            <path
+              d="M14 5.5C18.9 5.5 22.5 9.1 22.5 14C22.5 18.8 18.7 22.5 13.8 22.5C9 22.5 5.5 18.9 5.5 14.2C5.5 9.2 9.1 5.5 14 5.5Z"
+              fill="#EDE2CE"
+              stroke="currentColor"
+              stroke-width="1.2"
+            />
+            <circle cx="11.2" cy="11.5" r="1.15" fill="#A1402B" />
+            <circle cx="16.8" cy="12.6" r="0.95" fill="#B88424" />
+            <circle cx="13.4" cy="17.1" r="1.25" fill="#A1402B" />
+            <circle cx="17.4" cy="16.4" r="0.7" fill="currentColor" opacity="0.65" />
+          </svg>
+          <span class="brand-text">Champaran Kitchen</span>
+          <span class="owner-header-tag">Owner Prototype</span>
+        </a>
+
+        <a class="btn btn-secondary btn-sm" href="index.html">
+          View Customer Site
+        </a>
+      </div>
+    </header>
+
+    <main id="owner-main" class="owner-main">
+      <div class="container">
+        <!-- Honest prototype notice -->
+        <aside class="prototype-banner" aria-label="Prototype limitation notice">
+          <p class="prototype-banner-title">
+            Frontend Prototype &mdash; No Backend Connected
+          </p>
+          <p class="prototype-banner-text">
+            This dashboard has <strong>no login or authentication</strong> and is
+            not connected to a database. Changes saved here are stored only in
+            <strong>this browser&rsquo;s <code>localStorage</code></strong> and
+            will not appear on other devices or for real customers until a
+            backend is added.
+          </p>
+        </aside>
+
+        <!-- Live IST status overview -->
+        <section class="owner-status-bar" aria-label="Current ordering status">
+          <div class="owner-status-group">
+            <div class="service-status" id="owner-service-status">
+              <span class="service-status-dot" aria-hidden="true"></span>
+              <div class="service-status-text">
+                <p class="service-status-label" id="owner-status-label">
+                  Ordering Currently Closed
+                </p>
+                <p class="service-status-detail" id="owner-status-detail">
+                  Asia/Kolkata (IST) &middot; Checking schedule&hellip;
+                </p>
+              </div>
+            </div>
+            <p class="ist-clock" id="owner-ist-clock" aria-live="off">
+              IST: --:--:--
+            </p>
+          </div>
+
+          <div class="owner-status-actions">
+            <button
+              class="btn btn-secondary btn-sm"
+              type="button"
+              id="btn-reset-defaults"
+            >
+              Reset to Blank Defaults
+            </button>
+          </div>
+        </section>
+
+        <!-- Global publish feedback -->
+        <div
+          class="owner-feedback"
+          id="owner-feedback"
+          role="status"
+          aria-live="polite"
+          hidden
+        ></div>
+
+        <!-- Section A: Menu Management -->
+        <section class="owner-section" aria-labelledby="menu-mgmt-heading">
+          <div class="owner-section-head">
+            <div>
+              <p class="eyebrow">Section A</p>
+              <h1 class="section-title" id="menu-mgmt-heading">
+                Menu Management
+              </h1>
+              <p class="owner-section-desc">
+                Edit the four permanent thali categories. Veg Thali has separate
+                Lunch and Dinner contents; Egg, Chicken, and Mutton Thalis share
+                one content list. Each thali has a single price across Lunch and
+                Dinner.
+              </p>
+            </div>
+            <button
+              class="btn btn-primary"
+              type="button"
+              id="btn-publish-menu"
+            >
+              Publish Menu Changes
+            </button>
+          </div>
+
+          <div
+            class="owner-error-box"
+            id="menu-validation-errors"
+            role="alert"
+            hidden
+          ></div>
+
+          <div class="owner-thali-list" id="owner-thali-list">
+            <!-- Populated by js/owner.js -->
+          </div>
+
+          <div class="owner-section-foot">
+            <button
+              class="btn btn-primary"
+              type="button"
+              id="btn-publish-menu-bottom"
+            >
+              Publish Menu Changes
+            </button>
+          </div>
+        </section>
+
+        <!-- Section B: Lunch and Dinner Schedule Management -->
+        <section class="owner-section" aria-labelledby="schedule-mgmt-heading">
+          <div class="owner-section-head">
+            <div>
+              <p class="eyebrow">Section B</p>
+              <h2 class="section-title" id="schedule-mgmt-heading">
+                Lunch &amp; Dinner Schedule
+              </h2>
+              <p class="owner-section-desc">
+                Timezone: <strong>Asia/Kolkata (IST)</strong>. These daily
+                timings apply to every day of the week. No real business hours
+                are pre-filled. Orders are accepted only during an enabled,
+                non-overlapping window set to Automatic. Closing time is
+                exclusive (e.g., 15:00 stops ordering at 15:00:00).
+              </p>
+            </div>
+            <button
+              class="btn btn-primary"
+              type="button"
+              id="btn-publish-schedule"
+            >
+              Publish Schedule
+            </button>
+          </div>
+
+          <div
+            class="owner-error-box"
+            id="schedule-validation-errors"
+            role="alert"
+            hidden
+          ></div>
+
+          <div class="schedule-grid" id="schedule-grid">
+            <!-- Lunch Schedule Card -->
+            <fieldset class="schedule-card" id="schedule-card-lunch">
+              <legend class="schedule-legend">Lunch Ordering</legend>
+
+              <label class="toggle-row">
+                <input
+                  type="checkbox"
+                  id="lunch-enabled"
+                  data-service="lunch"
+                  data-field="enabled"
+                />
+                <span>Enable Lunch ordering</span>
+              </label>
+
+              <div class="time-fields">
+                <label class="field">
+                  <span class="field-label">Opening time (IST)</span>
+                  <input
+                    class="input"
+                    type="time"
+                    id="lunch-open"
+                    data-service="lunch"
+                    data-field="openTime"
+                  />
+                </label>
+
+                <label class="field">
+                  <span class="field-label">Closing time (IST)</span>
+                  <input
+                    class="input"
+                    type="time"
+                    id="lunch-close"
+                    data-service="lunch"
+                    data-field="closeTime"
+                  />
+                </label>
+              </div>
+
+              <label class="field">
+                <span class="field-label">Manual status override</span>
+                <select
+                  class="input"
+                  id="lunch-manual"
+                  data-service="lunch"
+                  data-field="manualStatus"
+                >
+                  <option value="auto">Automatic</option>
+                  <option value="closed">Temporarily Closed</option>
+                </select>
+                <span class="field-hint">
+                  Automatic strictly follows the daily schedule above.
+                  Temporarily Closed pauses ordering even during the active
+                  window.
+                </span>
+              </label>
+            </fieldset>
+
+            <!-- Dinner Schedule Card -->
+            <fieldset class="schedule-card" id="schedule-card-dinner">
+              <legend class="schedule-legend">Dinner Ordering</legend>
+
+              <label class="toggle-row">
+                <input
+                  type="checkbox"
+                  id="dinner-enabled"
+                  data-service="dinner"
+                  data-field="enabled"
+                />
+                <span>Enable Dinner ordering</span>
+              </label>
+
+              <div class="time-fields">
+                <label class="field">
+                  <span class="field-label">Opening time (IST)</span>
+                  <input
+                    class="input"
+                    type="time"
+                    id="dinner-open"
+                    data-service="dinner"
+                    data-field="openTime"
+                  />
+                </label>
+
+                <label class="field">
+                  <span class="field-label">Closing time (IST)</span>
+                  <input
+                    class="input"
+                    type="time"
+                    id="dinner-close"
+                    data-service="dinner"
+                    data-field="closeTime"
+                  />
+                </label>
+              </div>
+
+              <label class="field">
+                <span class="field-label">Manual status override</span>
+                <select
+                  class="input"
+                  id="dinner-manual"
+                  data-service="dinner"
+                  data-field="manualStatus"
+                >
+                  <option value="auto">Automatic</option>
+                  <option value="closed">Temporarily Closed</option>
+                </select>
+                <span class="field-hint">
+                  Automatic strictly follows the daily schedule above.
+                  Temporarily Closed pauses ordering even during the active
+                  window.
+                </span>
+              </label>
+            </fieldset>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <footer class="site-footer owner-footer">
+      <div class="container footer-bottom">
+        <p>Champaran Kitchen &middot; Owner Dashboard Frontend Prototype (localStorage only)</p>
+      </div>
+    </footer>
+
+    <script src="js/store.js" defer></script>
+    <script src="js/owner.js" defer></script>
+  </body>
+</html>
