@@ -18,6 +18,7 @@
     />
 
     <link rel="stylesheet" href="css/styles.css" />
+    <link rel="stylesheet" href="css/ordering.css" />
     <script>
       document.documentElement.classList.add("js");
     </script>
@@ -69,8 +70,14 @@
           <ul class="nav-list">
             <li><a class="nav-link" href="#menu">Menu</a></li>
             <li><a class="nav-link" href="#contact">Contact</a></li>
+            <li>
+              <a class="nav-cart-btn" href="#order-flow" id="header-cart-btn">
+                <span>Cart</span>
+                <span class="nav-cart-count" id="header-cart-count" hidden>0</span>
+              </a>
+            </li>
             <li class="nav-cta-item">
-              <a class="btn btn-primary btn-sm" href="#contact" data-order-trigger>
+              <a class="btn btn-primary btn-sm" href="#menu">
                 Order Now
               </a>
             </li>
@@ -295,6 +302,51 @@
             </div>
 
             <p class="menu-order-feedback" id="menu-order-feedback" role="status" aria-live="polite" hidden></p>
+
+            <div class="menu-cart-bar" id="menu-cart-bar" hidden>
+              <div>
+                <p class="menu-cart-bar-info" id="menu-cart-bar-info">0 items in cart</p>
+                <p class="menu-cart-bar-sub">Free delivery (₹0)</p>
+              </div>
+              <a class="btn btn-primary btn-sm" href="#order-flow" id="menu-view-cart-btn">
+                View Cart &amp; Checkout
+              </a>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- C2. Customer Ordering Flow (Cart -> Checkout -> Summary -> Confirmation) -->
+      <section class="section order-section" id="order-flow" aria-labelledby="order-flow-heading">
+        <div class="container">
+          <div class="order-section-head">
+            <div>
+              <p class="eyebrow">Order Prototype</p>
+              <h2 class="section-title" id="order-flow-heading">Your Order</h2>
+            </div>
+          </div>
+
+          <ol class="order-steps" id="order-steps" aria-label="Order progress">
+            <li class="order-step-item is-active" data-step="cart">
+              <span class="order-step-num">1</span>
+              <span>Cart</span>
+            </li>
+            <li class="order-step-item" data-step="checkout">
+              <span class="order-step-num">2</span>
+              <span>Checkout</span>
+            </li>
+            <li class="order-step-item" data-step="summary">
+              <span class="order-step-num">3</span>
+              <span>Summary</span>
+            </li>
+            <li class="order-step-item" data-step="confirmation">
+              <span class="order-step-num">4</span>
+              <span>Confirmation</span>
+            </li>
+          </ol>
+
+          <div id="order-flow-body">
+            <!-- Rendered dynamically by js/main.js -->
           </div>
         </div>
       </section>
@@ -452,6 +504,7 @@
     </footer>
 
     <script src="js/store.js" defer></script>
+    <script src="js/cart.js" defer></script>
     <script src="js/main.js" defer></script>
   </body>
 </html>
