@@ -2,6 +2,7 @@
   "use strict";
 
   const Store = window.ChamparanStore;
+  const MenuApi = window.ChamparanMenuApi;
   const Cart = window.ChamparanCart;
 
   // 1. Mobile navigation toggle
@@ -61,6 +62,17 @@
   const orderFlowSection = document.getElementById("order-flow");
 
   let cartState = Cart ? Cart.loadCart() : { service: null, items: [] };
+  let liveState = null; // Loaded strictly from Supabase via ChamparanMenuApi
+  let menuLoadStatus = "loading"; // "loading" | "ready" | "error"
+  let menuLoadError = "";
+  let refreshWarning = "";
+  let isFetchingMenu = false;
+  let menuLoadGeneration = 0;
+  let lastFetchAt = 0;
+  let lastRenderedServiceKey = "";
+  const MENU_REFRESH_INTERVAL_MS = 60000;
+  const VISIBILITY_REFRESH_MIN_GAP_MS = 30000;
+
   const cardQuantities = {}; // { [thaliId]: number }
   let currentStep = "cart"; // "cart" | "checkout" | "summary" | "confirmation"
   let checkoutDraft = {
@@ -148,6 +160,51 @@
     }
 
     orderFeedback.hidden = false;
+  }
+
+  function showStaleRefreshWarning() {
+    if (!orderFeedback) return;
+    orderFeedback.textContent = "";
+    orderFeedback.setAttribute("role", "alert");
+
+    const msgSpan = document.createElement("span");
+    msgSpan.textContent = refreshWarning + " ";
+    orderFeedback.appendChild(msgSpan);
+
+    const retryBtn = document.createElement("button");
+    retryBtn.type = "button";
+    retryBtn.id = "btn-retry-menu-refresh";
+    retryBtn.className = "btn btn-secondary btn-sm";
+    retryBtn.textContent = isFetchingMenu ? "Retrying…" : "Retry";
+    retryBtn.disabled = isFetchingMenu;
+    retryBtn.addEventListener("click", function () {
+      fetchLiveMenu({ isBackground: true, isManualRetry: true });
+    });
+    orderFeedback.appendChild(retryBtn);
+
+    orderFeedback.hidden = false;
+  }
+
+  function clearStaleRefreshWarningIfShown() {
+    if (!orderFeedback) return;
+    orderFeedback.setAttribute("role", "status");
+    if (orderFeedback.querySelector("#btn-retry-menu-refresh")) {
+      orderFeedback.hidden = true;
+      orderFeedback.textContent = "";
+    }
+  }
+
+  function syncStaleOrderControls(summary) {
+    const isStale = Boolean(refreshWarning);
+    const canProceed = summary ? Boolean(summary.canCheckout) : false;
+    const checkoutBtn = document.getElementById("btn-proceed-checkout");
+    if (checkoutBtn) {
+      checkoutBtn.disabled = isStale || (summary ? !canProceed : checkoutBtn.disabled);
+    }
+    const confirmBtn = document.getElementById("btn-confirm-demo-order");
+    if (confirmBtn) {
+      confirmBtn.disabled = isStale || (summary ? !canProceed : confirmBtn.disabled);
+    }
   }
 
   function updateCartBadges(summary) {
@@ -362,12 +419,15 @@
 
     footer.appendChild(price);
 
-    if (!addCheck.ok) {
+    const isMenuStale = Boolean(refreshWarning);
+    if (!addCheck.ok || isMenuStale) {
       const disabledBtn = document.createElement("button");
       disabledBtn.type = "button";
       disabledBtn.className = "btn-order";
       disabledBtn.disabled = true;
-      if (!status.isOpen) {
+      if (isMenuStale && addCheck.ok) {
+        disabledBtn.textContent = "Menu Unverified";
+      } else if (!status.isOpen) {
         disabledBtn.textContent = "Ordering Closed";
       } else if (isSoldOut) {
         disabledBtn.textContent = "Sold Out";
@@ -394,12 +454,19 @@
       addBtn.className = "btn-order";
       addBtn.textContent = "Add to Cart";
       addBtn.addEventListener("click", function () {
-        const latestState = Store.loadState();
+        if (menuLoadStatus !== "ready" || !liveState || Boolean(refreshWarning)) {
+          if (refreshWarning) {
+            showStaleRefreshWarning();
+          } else {
+            showMenuFeedback("Live menu is not available right now. Please try again.", false);
+          }
+          return;
+        }
         const latestStatus = Store.getServiceStatus(
-          latestState.schedule,
+          liveState.schedule,
           new Date()
         );
-        const latestThali = latestState.thalis.find(function (t) {
+        const latestThali = liveState.thalis.find(function (t) {
           return t.id === thali.id;
         });
         const qtyToAdd = cardQuantities[thali.id] || 1;
@@ -623,13 +690,20 @@
 
     const totalsPanel = buildTotalsPanel(summary, "Price Summary");
 
-    if (summary.blockingIssues.length > 0) {
+    const isMenuStale = Boolean(refreshWarning);
+    if (summary.blockingIssues.length > 0 || isMenuStale) {
       const alertBox = document.createElement("div");
       alertBox.className = "order-alert";
       alertBox.setAttribute("role", "alert");
       const strong = document.createElement("strong");
       strong.textContent = "Cannot proceed to checkout:";
       const ul = document.createElement("ul");
+      if (isMenuStale) {
+        const li = document.createElement("li");
+        li.textContent =
+          "Latest menu could not be verified from Supabase. Please retry refresh before checking out.";
+        ul.appendChild(li);
+      }
       summary.blockingIssues.forEach(function (issue) {
         const li = document.createElement("li");
         li.textContent = issue;
@@ -644,11 +718,12 @@
 
     const checkoutBtn = document.createElement("button");
     checkoutBtn.type = "button";
+    checkoutBtn.id = "btn-proceed-checkout";
     checkoutBtn.className = "btn btn-primary";
     checkoutBtn.textContent = "Proceed to Checkout";
-    checkoutBtn.disabled = !summary.canCheckout;
+    checkoutBtn.disabled = !summary.canCheckout || isMenuStale;
     checkoutBtn.addEventListener("click", function () {
-      if (!summary.canCheckout) return;
+      if (!summary.canCheckout || Boolean(refreshWarning)) return;
       checkoutErrors = {};
       currentStep = "checkout";
       renderAll();
@@ -1077,11 +1152,22 @@
 
     const confirmBtn = document.createElement("button");
     confirmBtn.type = "button";
+    confirmBtn.id = "btn-confirm-demo-order";
     confirmBtn.className = "btn btn-primary";
     confirmBtn.textContent = "Confirm Demo Order";
+    confirmBtn.disabled = Boolean(refreshWarning);
     confirmBtn.addEventListener("click", function () {
       // Re-validate live state before generating demo confirmation
-      const liveState = Store.loadState();
+      if (menuLoadStatus !== "ready" || !liveState) {
+        currentStep = "cart";
+        renderAll();
+        return;
+      }
+      if (refreshWarning) {
+        showStaleRefreshWarning();
+        syncStaleOrderControls();
+        return;
+      }
       const liveStatus = Store.getServiceStatus(liveState.schedule, new Date());
       const liveSummary = Cart.computeCartSummary(
         cartState,
@@ -1218,41 +1304,219 @@
     orderFlowBody.appendChild(panel);
   }
 
-  function renderAll() {
-    if (!Store || !thaliGrid) return;
-    const state = Store.loadState();
-    const status = Store.getServiceStatus(state.schedule, new Date());
+  function getRawCartItemCount() {
+    if (!cartState || !Array.isArray(cartState.items)) return 0;
+    return cartState.items.reduce(function (sum, item) {
+      const qty = Math.floor(Number(item && item.quantity));
+      return sum + (Number.isFinite(qty) && qty > 0 ? qty : 0);
+    }, 0);
+  }
 
+  function renderNonReadyServiceStatus() {
+    if (!statusBox || !statusLabel || !statusDetail) return;
+    statusBox.classList.remove("is-open");
+    if (menuLoadStatus === "loading") {
+      statusLabel.textContent = "Loading Live Menu…";
+      statusDetail.textContent =
+        "Fetching current menu and service timings from Supabase.";
+    } else {
+      statusLabel.textContent = "Menu Unavailable";
+      statusDetail.textContent =
+        "Could not load live menu from Supabase. Ordering is paused until the menu loads.";
+    }
+  }
+
+  function renderMenuLoadingPanel() {
+    const panel = document.createElement("div");
+    panel.className = "order-panel cart-empty";
+    panel.style.gridColumn = "1 / -1";
+    panel.setAttribute("role", "status");
+    panel.setAttribute("aria-live", "polite");
+
+    const title = document.createElement("h3");
+    title.className = "cart-empty-title";
+    title.textContent = "Loading today’s live menu…";
+
+    const desc = document.createElement("p");
+    desc.textContent =
+      "Checking the latest thalis, prices, availability, and Lunch/Dinner timings.";
+
+    panel.append(title, desc);
+    thaliGrid.appendChild(panel);
+  }
+
+  function renderMenuErrorPanel() {
+    const panel = document.createElement("div");
+    panel.className = "order-panel cart-empty";
+    panel.style.gridColumn = "1 / -1";
+    panel.setAttribute("role", "alert");
+
+    const title = document.createElement("h3");
+    title.className = "cart-empty-title";
+    title.textContent = "Unable to load live menu";
+
+    const desc = document.createElement("p");
+    desc.textContent =
+      menuLoadError ||
+      "Supabase is currently unavailable. Please check your connection and try again.";
+
+    const retryBtn = document.createElement("button");
+    retryBtn.type = "button";
+    retryBtn.className = "btn btn-secondary btn-sm";
+    retryBtn.textContent = "Retry Loading Menu";
+    retryBtn.addEventListener("click", function () {
+      fetchLiveMenu({ isBackground: false });
+    });
+
+    panel.append(title, desc, retryBtn);
+    thaliGrid.appendChild(panel);
+  }
+
+  function renderOrderFlowWaitingPanel(rawItemCount) {
+    if (!orderFlowBody) return;
+    orderFlowBody.textContent = "";
+    const panel = document.createElement("div");
+    panel.className = "order-panel cart-empty";
+
+    const title = document.createElement("h3");
+    title.className = "cart-empty-title";
+    title.textContent =
+      menuLoadStatus === "loading"
+        ? "Waiting for live menu…"
+        : "Ordering paused until live menu loads";
+
+    const desc = document.createElement("p");
+    if (rawItemCount > 0) {
+      const noun = rawItemCount === 1 ? "item" : "items";
+      desc.textContent =
+        "Your saved cart (" +
+        rawItemCount +
+        " " +
+        noun +
+        ") is preserved safely. Checkout will unlock once live prices and availability load from Supabase.";
+    } else {
+      desc.textContent =
+        menuLoadStatus === "loading"
+          ? "Live prices and availability are loading from Supabase."
+          : "We could not verify live prices and availability right now. Please retry loading the menu above.";
+    }
+
+    panel.append(title, desc);
+    if (menuLoadStatus === "error") {
+      const retryBtn = document.createElement("button");
+      retryBtn.type = "button";
+      retryBtn.className = "btn btn-secondary btn-sm";
+      retryBtn.textContent = "Retry Loading Menu";
+      retryBtn.addEventListener("click", function () {
+        fetchLiveMenu({ isBackground: false });
+      });
+      panel.appendChild(retryBtn);
+    }
+    orderFlowBody.appendChild(panel);
+  }
+
+  function isOrderFlowFocused() {
+    if (!orderFlowBody || !document.activeElement) return false;
+    const tag = document.activeElement.tagName;
+    if (tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT") {
+      return false;
+    }
+    return orderFlowBody.contains(document.activeElement);
+  }
+
+  function renderMenuSectionOnly(status) {
     renderServiceStatus(status);
     thaliGrid.textContent = "";
-
-    state.thalis.forEach(function (thali) {
+    liveState.thalis.forEach(function (thali) {
       thaliGrid.appendChild(buildThaliCard(thali, status));
     });
+  }
+
+  function renderAll(options) {
+    if (!Store || !thaliGrid) return;
+    const preserveActiveForm = Boolean(options && options.preserveActiveForm);
+
+    if (menuLoadStatus !== "ready" || !liveState) {
+      renderNonReadyServiceStatus();
+      thaliGrid.textContent = "";
+      if (menuLoadStatus === "loading") {
+        renderMenuLoadingPanel();
+      } else {
+        renderMenuErrorPanel();
+      }
+
+      const rawCount = getRawCartItemCount();
+      if (headerCartCount) {
+        if (rawCount > 0) {
+          headerCartCount.textContent = String(rawCount);
+          headerCartCount.hidden = false;
+        } else {
+          headerCartCount.textContent = "0";
+          headerCartCount.hidden = true;
+        }
+      }
+      if (menuCartBar) {
+        menuCartBar.hidden = true;
+      }
+      if (Cart && orderFlowBody) {
+        updateStepIndicator();
+        if (currentStep === "confirmation" && confirmedOrder) {
+          orderFlowBody.textContent = "";
+          renderConfirmationView();
+        } else {
+          renderOrderFlowWaitingPanel(rawCount);
+        }
+      }
+      return;
+    }
+
+    const status = Store.getServiceStatus(liveState.schedule, new Date());
+    const serviceKey =
+      (status.isOpen ? "open" : "closed") + ":" + (status.activeService || "none");
+    const serviceChanged =
+      lastRenderedServiceKey !== "" && lastRenderedServiceKey !== serviceKey;
+    lastRenderedServiceKey = serviceKey;
+
+    renderMenuSectionOnly(status);
 
     if (Cart && orderFlowBody) {
       const summary = Cart.computeCartSummary(
         cartState,
-        state,
+        liveState,
         status,
         Store
       );
       updateCartBadges(summary);
       updateStepIndicator();
-      orderFlowBody.textContent = "";
 
-      if (currentStep === "confirmation") {
-        renderConfirmationView();
-      } else if (currentStep === "summary") {
-        renderSummaryView(summary, status);
-      } else if (currentStep === "checkout") {
-        renderCheckoutView(summary, status);
+      const skipOrderFlowRerender =
+        preserveActiveForm &&
+        (currentStep === "checkout" ||
+          currentStep === "summary" ||
+          currentStep === "confirmation" ||
+          (currentStep === "cart" && isOrderFlowFocused())) &&
+        !serviceChanged;
+
+      if (!skipOrderFlowRerender) {
+        orderFlowBody.textContent = "";
+
+        if (currentStep === "confirmation") {
+          renderConfirmationView();
+        } else if (currentStep === "summary") {
+          renderSummaryView(summary, status);
+        } else if (currentStep === "checkout") {
+          renderCheckoutView(summary, status);
+        } else {
+          renderCartView(summary, status);
+        }
       } else {
-        renderCartView(summary, status);
+        syncStaleOrderControls(summary);
       }
     }
 
-    if (!status.isOpen && orderFeedback && currentStep !== "confirmation") {
+    if (refreshWarning && orderFeedback) {
+      showStaleRefreshWarning();
+    } else if (!status.isOpen && orderFeedback && currentStep !== "confirmation") {
       // Keep error feedback hidden only if it wasn't triggered by a failed add
       if (orderFeedback.querySelector("a")) {
         orderFeedback.hidden = true;
@@ -1261,16 +1525,107 @@
     }
   }
 
-  renderAll();
+  async function fetchLiveMenu(options) {
+    const isBackground = Boolean(options && options.isBackground);
+    const isManualRetry = Boolean(options && options.isManualRetry);
+    if (isFetchingMenu) return;
 
-  // Re-check active service window every 30 seconds so closing boundaries take effect automatically
-  window.setInterval(renderAll, 30000);
-
-  // Sync live across tabs in the same browser when owner publishes changes in owner.html
-  window.addEventListener("storage", function (event) {
-    if (Store && event.key === Store.STORAGE_KEY) {
-      renderAll();
+    if (!MenuApi || typeof MenuApi.loadPublicMenu !== "function") {
+      if (isBackground && menuLoadStatus === "ready" && liveState) {
+        refreshWarning =
+          "Could not verify the latest menu from Supabase. Ordering is paused until fresh data loads.";
+        renderAll({ preserveActiveForm: true });
+      } else {
+        menuLoadStatus = "error";
+        menuLoadError = "Live menu service is currently unavailable.";
+        liveState = null;
+        renderAll();
+      }
+      return;
     }
+
+    const gen = ++menuLoadGeneration;
+    isFetchingMenu = true;
+
+    if (!isBackground || menuLoadStatus !== "ready") {
+      menuLoadStatus = "loading";
+      menuLoadError = "";
+      refreshWarning = "";
+      renderAll();
+    } else if (isManualRetry && refreshWarning) {
+      showStaleRefreshWarning();
+    }
+
+    let res;
+    try {
+      res = await MenuApi.loadPublicMenu();
+    } catch (err) {
+      res = {
+        ok: false,
+        error:
+          (err && err.message) ||
+          "Unable to connect to the live menu right now.",
+      };
+    } finally {
+      if (gen === menuLoadGeneration) {
+        isFetchingMenu = false;
+      }
+    }
+
+    if (gen !== menuLoadGeneration) return;
+
+    if (!res || !res.ok || !res.data) {
+      if (isBackground && menuLoadStatus === "ready" && liveState) {
+        refreshWarning =
+          "Could not verify the latest menu from Supabase. Ordering is paused until fresh data loads.";
+        renderAll({ preserveActiveForm: true });
+      } else {
+        menuLoadStatus = "error";
+        menuLoadError =
+          (res && res.error) ||
+          "Unable to load the live menu from Supabase right now.";
+        liveState = null;
+        renderAll();
+      }
+      return;
+    }
+
+    lastFetchAt = Date.now();
+    refreshWarning = "";
+    liveState = res.data;
+    menuLoadStatus = "ready";
+    menuLoadError = "";
+
+    clearStaleRefreshWarningIfShown();
+
+    renderAll({ preserveActiveForm: isBackground });
+  }
+
+  // Initial load from live Supabase data (never from localStorage)
+  fetchLiveMenu({ isBackground: false });
+
+  // Re-evaluate active service window every 30 seconds so closing boundaries & Veg switches apply automatically
+  window.setInterval(function () {
+    if (menuLoadStatus === "ready" && liveState) {
+      renderAll({ preserveActiveForm: true });
+    }
+  }, 30000);
+
+  // Safely refresh live menu periodically without interrupting active checkout/cart input
+  window.setInterval(function () {
+    if (document.hidden) return;
+    fetchLiveMenu({ isBackground: true });
+  }, MENU_REFRESH_INTERVAL_MS);
+
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) return;
+    if (Date.now() - lastFetchAt >= VISIBILITY_REFRESH_MIN_GAP_MS) {
+      fetchLiveMenu({ isBackground: true });
+    }
+  });
+
+  // Sync customer cart across tabs without ever reading or modifying owner localStorage
+  window.addEventListener("storage", function (event) {
     if (Cart && event.key === Cart.CART_STORAGE_KEY) {
       cartState = Cart.loadCart();
       renderAll();
