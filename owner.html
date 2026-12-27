@@ -139,17 +139,18 @@
 
         <!-- Existing Owner Dashboard Shell (hidden until authenticated owner verified) -->
         <div id="owner-dashboard-shell" hidden>
-        <!-- Honest prototype notice -->
-        <aside class="prototype-banner" aria-label="Prototype limitation notice">
+        <!-- Honest status notice -->
+        <aside class="prototype-banner" aria-label="Database connection notice">
           <p class="prototype-banner-title">
-            Owner Authentication Active &mdash; Menu Data Still Local Prototype
+            Owner Dashboard Connected to Supabase
           </p>
           <p class="prototype-banner-text">
             Signed-in access is verified through Supabase Auth and
             <code>public.owner_users</code>. Menu, availability, and schedule
-            edits below still save only in <strong>this browser&rsquo;s
-            <code>localStorage</code></strong> until database CRUD wiring
-            is completed in the next phase.
+            changes save directly to <strong>Supabase</strong>. The customer
+            website has not yet been connected to live Supabase data, and any
+            existing browser <code>localStorage</code> data is preserved
+            untouched.
           </p>
         </aside>
 
@@ -174,13 +175,6 @@
 
           <div class="owner-status-actions">
             <span class="owner-signed-in" id="owner-signed-in-user"></span>
-            <button
-              class="btn btn-secondary btn-sm"
-              type="button"
-              id="btn-reset-defaults"
-            >
-              Reset to Blank Defaults
-            </button>
             <button
               class="btn btn-primary btn-sm"
               type="button"
@@ -219,6 +213,7 @@
               class="btn btn-primary"
               type="button"
               id="btn-publish-menu"
+              disabled
             >
               Publish Menu Changes
             </button>
@@ -240,6 +235,7 @@
               class="btn btn-primary"
               type="button"
               id="btn-publish-menu-bottom"
+              disabled
             >
               Publish Menu Changes
             </button>
@@ -266,6 +262,7 @@
               class="btn btn-primary"
               type="button"
               id="btn-publish-schedule"
+              disabled
             >
               Publish Schedule
             </button>
@@ -400,7 +397,7 @@
 
     <footer class="site-footer owner-footer">
       <div class="container footer-bottom">
-        <p>Champaran Kitchen &middot; Owner Dashboard Frontend Prototype (localStorage only)</p>
+        <p>Champaran Kitchen &middot; Owner Dashboard (Saves to Supabase &middot; Customer site not yet connected &middot; Existing localStorage preserved)</p>
       </div>
     </footer>
 
@@ -411,7 +408,8 @@
     <script src="js/config.js" defer></script>
     <script src="js/supabase-client.js" defer></script>
     <script src="js/store.js" defer></script>
-    <script src="js/owner.js" defer></script>
     <script src="js/owner-auth.js" defer></script>
+    <script src="js/owner-api.js" defer></script>
+    <script src="js/owner.js" defer></script>
   </body>
 </html>

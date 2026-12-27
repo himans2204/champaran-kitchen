@@ -2,14 +2,21 @@
   "use strict";
 
   const Store = window.ChamparanStore;
+  const Api = window.ChamparanOwnerApi;
   if (!Store) return;
 
-  // Working draft state (initialized only after owner authentication succeeds)
+  // Working draft state (loaded from Supabase only after owner authentication succeeds)
   let draftState = Store.createDefaultState();
   let publishedState = Store.createDefaultState();
   let initialized = false;
   let listenersBound = false;
   let clockTimer = null;
+
+  let loadGeneration = 0;
+  let dataLoaded = false;
+  let loadFailed = false;
+  let isSavingMenu = false;
+  let isSavingSchedule = false;
 
   const feedbackBox = document.getElementById("owner-feedback");
   const menuErrorBox = document.getElementById("menu-validation-errors");
@@ -20,6 +27,21 @@
   const statusLabel = document.getElementById("owner-status-label");
   const statusDetail = document.getElementById("owner-status-detail");
   const istClock = document.getElementById("owner-ist-clock");
+
+  const publishMenuBtn = document.getElementById("btn-publish-menu");
+  const publishMenuBottomBtn = document.getElementById("btn-publish-menu-bottom");
+  const publishScheduleBtn = document.getElementById("btn-publish-schedule");
+
+  const SCHEDULE_FIELD_IDS = [
+    "lunch-enabled",
+    "lunch-open",
+    "lunch-close",
+    "lunch-manual",
+    "dinner-enabled",
+    "dinner-open",
+    "dinner-close",
+    "dinner-manual",
+  ];
 
   function showFeedback(message) {
     if (!feedbackBox) return;
@@ -56,13 +78,76 @@
     container.hidden = false;
   }
 
+  function setMenuPublishButtons(disabled, labelText) {
+    [publishMenuBtn, publishMenuBottomBtn].forEach(function (btn) {
+      if (!btn) return;
+      btn.disabled = disabled;
+      if (typeof labelText === "string") {
+        btn.textContent = labelText;
+      }
+    });
+  }
+
+  function setSchedulePublishButton(disabled, labelText) {
+    if (!publishScheduleBtn) return;
+    publishScheduleBtn.disabled = disabled;
+    if (typeof labelText === "string") {
+      publishScheduleBtn.textContent = labelText;
+    }
+  }
+
+  function setScheduleInputsDisabled(disabled) {
+    SCHEDULE_FIELD_IDS.forEach(function (id) {
+      const el = document.getElementById(id);
+      if (el) el.disabled = disabled;
+    });
+  }
+
+  function syncControlAvailability() {
+    const canPublishMenu = dataLoaded && !isSavingMenu;
+    const canPublishSchedule = dataLoaded && !isSavingSchedule;
+    setMenuPublishButtons(
+      !canPublishMenu,
+      isSavingMenu ? "Saving…" : "Publish Menu Changes"
+    );
+    setSchedulePublishButton(
+      !canPublishSchedule,
+      isSavingSchedule ? "Saving…" : "Publish Schedule"
+    );
+    setScheduleInputsDisabled(!dataLoaded);
+  }
+
+  function renderLoadingPlaceholder(message) {
+    if (!thaliListEl) return;
+    thaliListEl.textContent = "";
+    const p = document.createElement("p");
+    p.className = "contents-empty";
+    p.textContent = message;
+    thaliListEl.appendChild(p);
+  }
+
   function updateStatusClock() {
-    const status = Store.getServiceStatus(publishedState.schedule, new Date());
+    const nowInfo = Store.getNowInKolkata(new Date());
     if (istClock) {
-      istClock.textContent = "IST: " + status.now.date + " " + status.now.timeHHMMSS;
+      istClock.textContent = "IST: " + nowInfo.date + " " + nowInfo.timeHHMMSS;
     }
     if (!statusBox || !statusLabel || !statusDetail) return;
 
+    if (!dataLoaded) {
+      statusBox.classList.remove("is-open");
+      if (loadFailed) {
+        statusLabel.textContent = "Unable to Load Schedule";
+        statusDetail.textContent =
+          "Could not load menu and schedule data from Supabase.";
+      } else {
+        statusLabel.textContent = "Loading Live Schedule…";
+        statusDetail.textContent =
+          "Asia/Kolkata (IST) · Fetching data from Supabase…";
+      }
+      return;
+    }
+
+    const status = Store.getServiceStatus(publishedState.schedule, new Date());
     statusBox.classList.toggle("is-open", status.isOpen);
 
     if (status.isOpen) {
@@ -364,56 +449,29 @@
       const fileLabel = document.createElement("label");
       fileLabel.className = "file-label";
       fileLabel.setAttribute("for", fileInputId);
-      fileLabel.textContent = thali.imageSrc ? "Replace Photo" : "Choose Photo";
+      fileLabel.setAttribute("aria-disabled", "true");
+      fileLabel.textContent = "Photo Upload Disabled";
 
       const fileInput = document.createElement("input");
       fileInput.type = "file";
       fileInput.id = fileInputId;
       fileInput.className = "file-input-hidden";
-      fileInput.accept = "image/*";
+      fileInput.accept = "image/jpeg,image/png,image/webp";
+      fileInput.disabled = true;
+      fileInput.setAttribute("aria-disabled", "true");
 
       const removePhotoBtn = document.createElement("button");
       removePhotoBtn.type = "button";
       removePhotoBtn.className = "btn-link-muted";
       removePhotoBtn.textContent = "Remove";
+      removePhotoBtn.disabled = true;
+      removePhotoBtn.setAttribute("aria-disabled", "true");
       removePhotoBtn.hidden = !thali.imageSrc;
-
-      fileInput.addEventListener("change", function () {
-        const file = fileInput.files && fileInput.files[0];
-        if (!file) return;
-        if (file.size > 400 * 1024) {
-          renderErrors(menuErrorBox, [
-            thali.name +
-              ": please select an image under 400 KB for this browser-local prototype. Full image storage requires a backend.",
-          ]);
-          fileInput.value = "";
-          return;
-        }
-        renderErrors(menuErrorBox, []);
-        const reader = new FileReader();
-        reader.onload = function () {
-          thali.imageSrc = typeof reader.result === "string" ? reader.result : null;
-          renderPhotoFrame(frame, thali);
-          fileLabel.textContent = "Replace Photo";
-          removePhotoBtn.hidden = false;
-          refreshUnfinishedPill(thali);
-        };
-        reader.readAsDataURL(file);
-      });
-
-      removePhotoBtn.addEventListener("click", function () {
-        thali.imageSrc = null;
-        fileInput.value = "";
-        renderPhotoFrame(frame, thali);
-        fileLabel.textContent = "Choose Photo";
-        removePhotoBtn.hidden = true;
-        refreshUnfinishedPill(thali);
-      });
 
       const photoHint = document.createElement("p");
       photoHint.className = "field-hint";
       photoHint.textContent =
-        "Prototype only (max 400 KB in browser storage).";
+        "Photo changes are not currently supported. Existing photos are displayed read-only.";
 
       photoActions.append(fileLabel, fileInput, removePhotoBtn);
       photoCol.append(frame, photoActions, photoHint);
@@ -531,6 +589,9 @@
   }
 
   function updateScheduleLiveValidation() {
+    if (!dataLoaded) {
+      return { valid: false, errors: [] };
+    }
     const check = Store.validateSchedule(draftState.schedule);
     renderErrors(scheduleErrorBox, check.errors);
     return check;
@@ -548,133 +609,309 @@
 
       if (enabledEl) {
         enabledEl.addEventListener("change", function () {
+          if (!dataLoaded) return;
           draftState.schedule[serviceId].enabled = enabledEl.checked;
           updateScheduleLiveValidation();
         });
       }
       if (openEl) {
         openEl.addEventListener("input", function () {
+          if (!dataLoaded) return;
           draftState.schedule[serviceId].openTime = openEl.value;
           updateScheduleLiveValidation();
         });
       }
       if (closeEl) {
         closeEl.addEventListener("input", function () {
+          if (!dataLoaded) return;
           draftState.schedule[serviceId].closeTime = closeEl.value;
           updateScheduleLiveValidation();
         });
       }
       if (manualEl) {
         manualEl.addEventListener("change", function () {
+          if (!dataLoaded) return;
           draftState.schedule[serviceId].manualStatus = manualEl.value;
           updateScheduleLiveValidation();
         });
       }
     });
 
-    const publishMenuBtn = document.getElementById("btn-publish-menu");
-    const publishMenuBottomBtn = document.getElementById("btn-publish-menu-bottom");
-    const publishScheduleBtn = document.getElementById("btn-publish-schedule");
-    const resetBtn = document.getElementById("btn-reset-defaults");
-
     if (publishMenuBtn) publishMenuBtn.addEventListener("click", publishMenu);
     if (publishMenuBottomBtn)
       publishMenuBottomBtn.addEventListener("click", publishMenu);
     if (publishScheduleBtn)
       publishScheduleBtn.addEventListener("click", publishSchedule);
-
-    if (resetBtn) {
-      resetBtn.addEventListener("click", function () {
-        const fresh = Store.resetState();
-        draftState = Store.clone(fresh);
-        publishedState = Store.clone(fresh);
-        renderErrors(menuErrorBox, []);
-        renderErrors(scheduleErrorBox, []);
-        renderMenuEditors();
-        renderScheduleInputs();
-        updateStatusClock();
-        showFeedback(
-          "Reset to blank defaults in this browser. No prices, dishes, or shop timings are pre-filled."
-        );
-      });
-    }
   }
 
-  function publishMenu() {
+  function syncMenuFromPayload(payload) {
+    const byId = {};
+    draftState.thalis.forEach(function (t) {
+      byId[t.id] = t;
+    });
+
+    const synced = payload.map(function (entry) {
+      const existing = byId[entry.id];
+      const next = {
+        id: existing.id,
+        category: existing.category,
+        name: entry.name,
+        description: Object.prototype.hasOwnProperty.call(entry, "description")
+          ? entry.description === null
+            ? ""
+            : entry.description
+          : existing.description,
+        hasSeparateServiceContents: existing.hasSeparateServiceContents,
+        price: Object.prototype.hasOwnProperty.call(entry, "price_inr")
+          ? entry.price_inr
+          : existing.price,
+        imageSrc: existing.imageSrc,
+        imagePath: existing.imagePath,
+        imagePlaceholderPath: existing.imagePlaceholderPath,
+        availability: {
+          lunch: entry.availability.lunch,
+          dinner: entry.availability.dinner,
+        },
+      };
+
+      if (existing.hasSeparateServiceContents) {
+        next.contentsByService = {
+          lunch: entry.contents_by_service.lunch.slice(),
+          dinner: entry.contents_by_service.dinner.slice(),
+        };
+      } else {
+        next.sharedContents = entry.shared_contents.slice();
+      }
+      return next;
+    });
+
+    publishedState.thalis = Store.clone(synced);
+    draftState.thalis = Store.clone(synced);
+  }
+
+  function syncScheduleFromResult(rpcData) {
+    const remoteSchedule = rpcData && rpcData.schedule ? rpcData.schedule : null;
+    const synced = {};
+
+    ["lunch", "dinner"].forEach(function (serviceId) {
+      const prev = draftState.schedule[serviceId];
+      const remote = remoteSchedule && remoteSchedule[serviceId];
+      if (remote) {
+        synced[serviceId] = {
+          id: serviceId,
+          label: prev.label,
+          enabled: Boolean(remote.enabled),
+          manualStatus: remote.manual_status === "closed" ? "closed" : "auto",
+          openTime: Api.dbTimeToUiTime(remote.open_time),
+          closeTime: Api.dbTimeToUiTime(remote.close_time),
+        };
+      } else {
+        synced[serviceId] = {
+          id: serviceId,
+          label: prev.label,
+          enabled: Boolean(prev.enabled),
+          manualStatus: prev.manualStatus === "closed" ? "closed" : "auto",
+          openTime: Api.dbTimeToUiTime(prev.openTime),
+          closeTime: Api.dbTimeToUiTime(prev.closeTime),
+        };
+      }
+    });
+
+    publishedState.schedule = Store.clone(synced);
+    draftState.schedule = Store.clone(synced);
+  }
+
+  async function publishMenu() {
+    if (!Api || !dataLoaded || isSavingMenu) return;
+
     clearFeedback();
-    const validation = Store.validateMenu(draftState.thalis);
-    renderErrors(menuErrorBox, validation.errors);
-    if (!validation.valid) return;
-
-    const next = Store.clone(publishedState);
-    next.thalis = Store.clone(draftState.thalis);
-
-    const res = Store.saveState(next);
-    if (!res.ok) {
-      renderErrors(menuErrorBox, [res.error]);
+    const built = Api.buildSaveMenuPayload(draftState.thalis);
+    if (!built.ok) {
+      renderErrors(menuErrorBox, [built.error]);
       return;
     }
 
-    publishedState = Store.clone(res.state);
-    draftState.thalis = Store.clone(res.state.thalis);
-    renderMenuEditors();
-    updateStatusClock();
-    showFeedback(
-      "Menu changes published to this browser’s localStorage. Open the customer site in the same browser to see them."
-    );
+    renderErrors(menuErrorBox, []);
+    const saveGen = loadGeneration;
+    isSavingMenu = true;
+    syncControlAvailability();
+
+    try {
+      const res = await Api.saveMenu(draftState.thalis);
+      if (saveGen !== loadGeneration) return;
+
+      if (!res || !res.ok) {
+        renderErrors(menuErrorBox, [
+          (res && res.error) || "Failed to save menu changes to Supabase.",
+        ]);
+        return;
+      }
+
+      syncMenuFromPayload(built.payload);
+      if (res.data && typeof res.data.updated_at === "string") {
+        publishedState.meta.updatedAt = res.data.updated_at;
+        draftState.meta.updatedAt = res.data.updated_at;
+      }
+      renderMenuEditors();
+      updateStatusClock();
+      showFeedback(
+        "Menu changes saved to Supabase. Note: the customer website is not yet connected to live Supabase data."
+      );
+    } catch (err) {
+      if (saveGen !== loadGeneration) return;
+      renderErrors(menuErrorBox, [
+        (err && err.message) || "Failed to save menu changes to Supabase.",
+      ]);
+    } finally {
+      if (saveGen === loadGeneration) {
+        isSavingMenu = false;
+        syncControlAvailability();
+      }
+    }
   }
 
-  function publishSchedule() {
+  async function publishSchedule() {
+    if (!Api || !dataLoaded || isSavingSchedule) return;
+
     clearFeedback();
     const validation = updateScheduleLiveValidation();
     if (!validation.valid) return;
 
-    const next = Store.clone(publishedState);
-    next.schedule = Store.clone(draftState.schedule);
+    const saveGen = loadGeneration;
+    isSavingSchedule = true;
+    syncControlAvailability();
 
-    const res = Store.saveState(next);
-    if (!res.ok) {
-      renderErrors(scheduleErrorBox, [res.error]);
-      return;
+    try {
+      const res = await Api.saveSchedules(draftState.schedule);
+      if (saveGen !== loadGeneration) return;
+
+      if (!res || !res.ok) {
+        renderErrors(scheduleErrorBox, [
+          (res && res.error) || "Failed to save schedule changes to Supabase.",
+        ]);
+        return;
+      }
+
+      syncScheduleFromResult(res.data);
+      if (res.data && typeof res.data.updated_at === "string") {
+        publishedState.meta.updatedAt = res.data.updated_at;
+        draftState.meta.updatedAt = res.data.updated_at;
+      }
+      renderScheduleInputs();
+      updateStatusClock();
+      showFeedback(
+        "Lunch & Dinner schedule saved to Supabase (Asia/Kolkata). Note: the customer website is not yet connected to live Supabase data."
+      );
+    } catch (err) {
+      if (saveGen !== loadGeneration) return;
+      renderErrors(scheduleErrorBox, [
+        (err && err.message) || "Failed to save schedule changes to Supabase.",
+      ]);
+    } finally {
+      if (saveGen === loadGeneration) {
+        isSavingSchedule = false;
+        syncControlAvailability();
+      }
     }
-
-    publishedState = Store.clone(res.state);
-    draftState.schedule = Store.clone(res.state.schedule);
-    updateStatusClock();
-    showFeedback(
-      "Lunch & Dinner schedule published to this browser’s localStorage (Asia/Kolkata)."
-    );
   }
 
-  function init() {
-    draftState = Store.clone(Store.loadState());
-    publishedState = Store.clone(draftState);
+  async function init() {
+    const currentGen = ++loadGeneration;
+    dataLoaded = false;
+    loadFailed = false;
+    isSavingMenu = false;
+    isSavingSchedule = false;
+    initialized = true;
+
     bindStaticListeners();
     clearFeedback();
     renderErrors(menuErrorBox, []);
     renderErrors(scheduleErrorBox, []);
-    renderMenuEditors();
-    renderScheduleInputs();
+    syncControlAvailability();
+    renderLoadingPlaceholder("Loading menu and schedule from Supabase…");
     updateStatusClock();
+
     if (clockTimer) {
       window.clearInterval(clockTimer);
     }
     clockTimer = window.setInterval(updateStatusClock, 1000);
-    initialized = true;
+
+    if (!Api || typeof Api.loadDashboardData !== "function") {
+      if (currentGen !== loadGeneration) return;
+      loadFailed = true;
+      syncControlAvailability();
+      renderLoadingPlaceholder(
+        "Could not initialize the Supabase owner API. Reload the page to try again."
+      );
+      renderErrors(menuErrorBox, [
+        "Supabase owner API (ChamparanOwnerApi) is unavailable.",
+      ]);
+      updateStatusClock();
+      return;
+    }
+
+    let res;
+    try {
+      res = await Api.loadDashboardData();
+    } catch (err) {
+      res = {
+        ok: false,
+        error:
+          (err && err.message) ||
+          "Failed to load menu and schedule data from Supabase.",
+      };
+    }
+    if (currentGen !== loadGeneration) return;
+
+    if (!res || !res.ok || !res.data) {
+      loadFailed = true;
+      syncControlAvailability();
+      const errMsg =
+        (res && res.error) ||
+        "Failed to load menu and schedule data from Supabase.";
+      renderLoadingPlaceholder(
+        "Unable to load live data from Supabase. Editing and publishing are disabled."
+      );
+      renderErrors(menuErrorBox, [errMsg]);
+      renderErrors(scheduleErrorBox, [errMsg]);
+      updateStatusClock();
+      return;
+    }
+
+    draftState = Store.clone(res.data);
+    publishedState = Store.clone(res.data);
+    dataLoaded = true;
+    loadFailed = false;
+
+    renderErrors(menuErrorBox, []);
+    renderErrors(scheduleErrorBox, []);
+    renderMenuEditors();
+    renderScheduleInputs();
+    syncControlAvailability();
+    updateStatusClock();
   }
 
   function destroy() {
+    loadGeneration += 1;
+    dataLoaded = false;
+    loadFailed = false;
+    isSavingMenu = false;
+    isSavingSchedule = false;
+    initialized = false;
+
     if (clockTimer) {
       window.clearInterval(clockTimer);
       clockTimer = null;
     }
+    draftState = Store.createDefaultState();
+    publishedState = Store.createDefaultState();
     clearFeedback();
     renderErrors(menuErrorBox, []);
     renderErrors(scheduleErrorBox, []);
+    syncControlAvailability();
     if (thaliListEl) {
       thaliListEl.textContent = "";
     }
-    initialized = false;
   }
 
   window.ChamparanOwnerDashboard = {
