@@ -4,9 +4,12 @@
   const Store = window.ChamparanStore;
   if (!Store) return;
 
-  // Working draft state (edited in memory until Publish Menu / Publish Schedule)
-  let draftState = Store.clone(Store.loadState());
-  let publishedState = Store.clone(draftState);
+  // Working draft state (initialized only after owner authentication succeeds)
+  let draftState = Store.createDefaultState();
+  let publishedState = Store.createDefaultState();
+  let initialized = false;
+  let listenersBound = false;
+  let clockTimer = null;
 
   const feedbackBox = document.getElementById("owner-feedback");
   const menuErrorBox = document.getElementById("menu-validation-errors");
@@ -533,37 +536,69 @@
     return check;
   }
 
-  ["lunch", "dinner"].forEach(function (serviceId) {
-    const enabledEl = document.getElementById(serviceId + "-enabled");
-    const openEl = document.getElementById(serviceId + "-open");
-    const closeEl = document.getElementById(serviceId + "-close");
-    const manualEl = document.getElementById(serviceId + "-manual");
+  function bindStaticListeners() {
+    if (listenersBound) return;
+    listenersBound = true;
 
-    if (enabledEl) {
-      enabledEl.addEventListener("change", function () {
-        draftState.schedule[serviceId].enabled = enabledEl.checked;
-        updateScheduleLiveValidation();
+    ["lunch", "dinner"].forEach(function (serviceId) {
+      const enabledEl = document.getElementById(serviceId + "-enabled");
+      const openEl = document.getElementById(serviceId + "-open");
+      const closeEl = document.getElementById(serviceId + "-close");
+      const manualEl = document.getElementById(serviceId + "-manual");
+
+      if (enabledEl) {
+        enabledEl.addEventListener("change", function () {
+          draftState.schedule[serviceId].enabled = enabledEl.checked;
+          updateScheduleLiveValidation();
+        });
+      }
+      if (openEl) {
+        openEl.addEventListener("input", function () {
+          draftState.schedule[serviceId].openTime = openEl.value;
+          updateScheduleLiveValidation();
+        });
+      }
+      if (closeEl) {
+        closeEl.addEventListener("input", function () {
+          draftState.schedule[serviceId].closeTime = closeEl.value;
+          updateScheduleLiveValidation();
+        });
+      }
+      if (manualEl) {
+        manualEl.addEventListener("change", function () {
+          draftState.schedule[serviceId].manualStatus = manualEl.value;
+          updateScheduleLiveValidation();
+        });
+      }
+    });
+
+    const publishMenuBtn = document.getElementById("btn-publish-menu");
+    const publishMenuBottomBtn = document.getElementById("btn-publish-menu-bottom");
+    const publishScheduleBtn = document.getElementById("btn-publish-schedule");
+    const resetBtn = document.getElementById("btn-reset-defaults");
+
+    if (publishMenuBtn) publishMenuBtn.addEventListener("click", publishMenu);
+    if (publishMenuBottomBtn)
+      publishMenuBottomBtn.addEventListener("click", publishMenu);
+    if (publishScheduleBtn)
+      publishScheduleBtn.addEventListener("click", publishSchedule);
+
+    if (resetBtn) {
+      resetBtn.addEventListener("click", function () {
+        const fresh = Store.resetState();
+        draftState = Store.clone(fresh);
+        publishedState = Store.clone(fresh);
+        renderErrors(menuErrorBox, []);
+        renderErrors(scheduleErrorBox, []);
+        renderMenuEditors();
+        renderScheduleInputs();
+        updateStatusClock();
+        showFeedback(
+          "Reset to blank defaults in this browser. No prices, dishes, or shop timings are pre-filled."
+        );
       });
     }
-    if (openEl) {
-      openEl.addEventListener("input", function () {
-        draftState.schedule[serviceId].openTime = openEl.value;
-        updateScheduleLiveValidation();
-      });
-    }
-    if (closeEl) {
-      closeEl.addEventListener("input", function () {
-        draftState.schedule[serviceId].closeTime = closeEl.value;
-        updateScheduleLiveValidation();
-      });
-    }
-    if (manualEl) {
-      manualEl.addEventListener("change", function () {
-        draftState.schedule[serviceId].manualStatus = manualEl.value;
-        updateScheduleLiveValidation();
-      });
-    }
-  });
+  }
 
   function publishMenu() {
     clearFeedback();
@@ -611,36 +646,42 @@
     );
   }
 
-  const publishMenuBtn = document.getElementById("btn-publish-menu");
-  const publishMenuBottomBtn = document.getElementById("btn-publish-menu-bottom");
-  const publishScheduleBtn = document.getElementById("btn-publish-schedule");
-  const resetBtn = document.getElementById("btn-reset-defaults");
-
-  if (publishMenuBtn) publishMenuBtn.addEventListener("click", publishMenu);
-  if (publishMenuBottomBtn)
-    publishMenuBottomBtn.addEventListener("click", publishMenu);
-  if (publishScheduleBtn)
-    publishScheduleBtn.addEventListener("click", publishSchedule);
-
-  if (resetBtn) {
-    resetBtn.addEventListener("click", function () {
-      const fresh = Store.resetState();
-      draftState = Store.clone(fresh);
-      publishedState = Store.clone(fresh);
-      renderErrors(menuErrorBox, []);
-      renderErrors(scheduleErrorBox, []);
-      renderMenuEditors();
-      renderScheduleInputs();
-      updateStatusClock();
-      showFeedback(
-        "Reset to blank defaults in this browser. No prices, dishes, or shop timings are pre-filled."
-      );
-    });
+  function init() {
+    draftState = Store.clone(Store.loadState());
+    publishedState = Store.clone(draftState);
+    bindStaticListeners();
+    clearFeedback();
+    renderErrors(menuErrorBox, []);
+    renderErrors(scheduleErrorBox, []);
+    renderMenuEditors();
+    renderScheduleInputs();
+    updateStatusClock();
+    if (clockTimer) {
+      window.clearInterval(clockTimer);
+    }
+    clockTimer = window.setInterval(updateStatusClock, 1000);
+    initialized = true;
   }
 
-  // Initial render + live IST clock tick
-  renderMenuEditors();
-  renderScheduleInputs();
-  updateStatusClock();
-  window.setInterval(updateStatusClock, 1000);
+  function destroy() {
+    if (clockTimer) {
+      window.clearInterval(clockTimer);
+      clockTimer = null;
+    }
+    clearFeedback();
+    renderErrors(menuErrorBox, []);
+    renderErrors(scheduleErrorBox, []);
+    if (thaliListEl) {
+      thaliListEl.textContent = "";
+    }
+    initialized = false;
+  }
+
+  window.ChamparanOwnerDashboard = {
+    init: init,
+    destroy: destroy,
+    isInitialized: function () {
+      return initialized;
+    },
+  };
 })();

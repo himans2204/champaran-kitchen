@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Owner Dashboard (Prototype) — Champaran Kitchen</title>
+    <title>Owner Dashboard — Champaran Kitchen</title>
 
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -42,7 +42,7 @@
             <circle cx="17.4" cy="16.4" r="0.7" fill="currentColor" opacity="0.65" />
           </svg>
           <span class="brand-text">Champaran Kitchen</span>
-          <span class="owner-header-tag">Owner Prototype</span>
+          <span class="owner-header-tag">Owner Portal</span>
         </a>
 
         <a class="btn btn-secondary btn-sm" href="index.html">
@@ -53,17 +53,103 @@
 
     <main id="owner-main" class="owner-main">
       <div class="container">
+        <!-- Inline Owner Authentication View (shown until verified owner signs in) -->
+        <section
+          class="owner-auth-view"
+          id="owner-auth-view"
+          aria-labelledby="owner-login-heading"
+        >
+          <div class="owner-auth-card" id="owner-auth-checking">
+            <p class="eyebrow">Owner Access</p>
+            <h1 class="owner-auth-title">Checking session&hellip;</h1>
+            <p class="owner-auth-desc">
+              Verifying your authentication status before loading the dashboard.
+            </p>
+          </div>
+
+          <div class="owner-auth-card" id="owner-auth-unconfigured" hidden>
+            <p class="eyebrow">Configuration Required</p>
+            <h1 class="owner-auth-title">Supabase Not Configured</h1>
+            <p class="owner-auth-desc">
+              Owner authentication cannot start because the Supabase client is
+              not configured for this site. Please configure
+              <code>js/config.js</code> with your public Project URL and
+              publishable key and reload this page.
+            </p>
+            <a class="btn btn-secondary owner-auth-back" href="index.html">
+              Return to Customer Site
+            </a>
+          </div>
+
+          <div class="owner-auth-card" id="owner-auth-login" hidden>
+            <p class="eyebrow">Owner Access</p>
+            <h1 class="owner-auth-title" id="owner-login-heading">
+              Sign in to Champaran Kitchen
+            </h1>
+            <p class="owner-auth-desc">
+              Restricted to authorized owner accounts. Public registration is
+              disabled.
+            </p>
+
+            <div
+              class="owner-auth-error"
+              id="owner-auth-error"
+              role="alert"
+              aria-live="assertive"
+              hidden
+            ></div>
+
+            <form class="owner-login-form" id="owner-login-form" novalidate>
+              <label class="field">
+                <span class="field-label">Email address</span>
+                <input
+                  class="input"
+                  type="email"
+                  id="owner-login-email"
+                  name="email"
+                  autocomplete="email"
+                  required
+                  placeholder="owner@example.com"
+                />
+              </label>
+
+              <label class="field">
+                <span class="field-label">Password</span>
+                <input
+                  class="input"
+                  type="password"
+                  id="owner-login-password"
+                  name="password"
+                  autocomplete="current-password"
+                  required
+                  placeholder="Enter your password"
+                />
+              </label>
+
+              <button
+                class="btn btn-primary owner-login-submit"
+                type="submit"
+                id="owner-login-submit"
+              >
+                Sign In
+              </button>
+            </form>
+          </div>
+        </section>
+
+        <!-- Existing Owner Dashboard Shell (hidden until authenticated owner verified) -->
+        <div id="owner-dashboard-shell" hidden>
         <!-- Honest prototype notice -->
         <aside class="prototype-banner" aria-label="Prototype limitation notice">
           <p class="prototype-banner-title">
-            Frontend Prototype &mdash; No Backend Connected
+            Owner Authentication Active &mdash; Menu Data Still Local Prototype
           </p>
           <p class="prototype-banner-text">
-            This dashboard has <strong>no login or authentication</strong> and is
-            not connected to a database. Changes saved here are stored only in
-            <strong>this browser&rsquo;s <code>localStorage</code></strong> and
-            will not appear on other devices or for real customers until a
-            backend is added.
+            Signed-in access is verified through Supabase Auth and
+            <code>public.owner_users</code>. Menu, availability, and schedule
+            edits below still save only in <strong>this browser&rsquo;s
+            <code>localStorage</code></strong> until database CRUD wiring
+            is completed in the next phase.
           </p>
         </aside>
 
@@ -87,12 +173,20 @@
           </div>
 
           <div class="owner-status-actions">
+            <span class="owner-signed-in" id="owner-signed-in-user"></span>
             <button
               class="btn btn-secondary btn-sm"
               type="button"
               id="btn-reset-defaults"
             >
               Reset to Blank Defaults
+            </button>
+            <button
+              class="btn btn-primary btn-sm"
+              type="button"
+              id="btn-owner-sign-out"
+            >
+              Sign Out
             </button>
           </div>
         </section>
@@ -300,6 +394,7 @@
             </fieldset>
           </div>
         </section>
+        </div>
       </div>
     </main>
 
@@ -317,5 +412,6 @@
     <script src="js/supabase-client.js" defer></script>
     <script src="js/store.js" defer></script>
     <script src="js/owner.js" defer></script>
+    <script src="js/owner-auth.js" defer></script>
   </body>
 </html>

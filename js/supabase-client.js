@@ -54,7 +54,13 @@
     statusReason = "missing_sdk";
   } else {
     try {
-      client = global.supabase.createClient(configCheck.url, configCheck.key);
+      client = global.supabase.createClient(configCheck.url, configCheck.key, {
+        auth: {
+          persistSession: true,
+          autoRefreshToken: true,
+          detectSessionInUrl: false,
+        },
+      });
     } catch (_err) {
       client = null;
       statusReason = "init_error";
