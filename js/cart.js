@@ -10,9 +10,16 @@
      ======================================================================== */
 
   const CART_STORAGE_KEY = "champaran_kitchen_cart_v1";
+  const CART_LOCK_NAME = "champaran_kitchen_cart_lock";
   const DELIVERY_CHARGE = 0; // Business rule: Delivery is always free (₹0)
   const MIN_QTY = 1;
   const MAX_QTY = 25;
+  const MIN_NAME_LENGTH = 2;
+  const MAX_NAME_LENGTH = 120;
+  const MIN_ADDRESS_LENGTH = 10;
+  const MAX_ADDRESS_LENGTH = 500;
+  const MAX_INSTRUCTIONS_LENGTH = 500;
+  const MAX_ITEM_ENTRIES = 10;
 
   function createEmptyCart() {
     return {
@@ -79,6 +86,157 @@
       // Ignore
     }
     return empty;
+  }
+
+  function hasWebLocks() {
+    return Boolean(
+      global.navigator &&
+        global.navigator.locks &&
+        typeof global.navigator.locks.request === "function"
+    );
+  }
+
+  function serializeCartSnapshot(cart) {
+    if (!cart || !Array.isArray(cart.items)) {
+      return JSON.stringify({ service: null, items: [] });
+    }
+    const items = cart.items
+      .map(function (item) {
+        return {
+          thaliId: item && typeof item.thaliId === "string" ? item.thaliId : "",
+          quantity: item ? Number(item.quantity) : 0,
+        };
+      })
+      .sort(function (a, b) {
+        return a.thaliId < b.thaliId ? -1 : a.thaliId > b.thaliId ? 1 : 0;
+      });
+    return JSON.stringify({
+      service:
+        cart.service === "lunch" || cart.service === "dinner"
+          ? cart.service
+          : null,
+      items: items,
+    });
+  }
+
+  const WEB_LOCKS_UNAVAILABLE_ERROR =
+    "This browser does not support safe cart updates across tabs. Please use a modern version of Chrome, Edge, Safari, or Firefox.";
+  const CART_LOCK_ERROR =
+    "Could not safely update your cart right now. Your existing cart was preserved — please try again.";
+
+  function safeLoadCart() {
+    try {
+      return loadCart();
+    } catch (_err) {
+      return createEmptyCart();
+    }
+  }
+
+  function mapCartLockError(err) {
+    const name = err && typeof err.name === "string" ? err.name : "";
+    if (name === "AbortError") {
+      return "Your cart update was interrupted. Your existing cart was preserved — please try again.";
+    }
+    if (name === "SecurityError") {
+      return "Browser security settings blocked safe cart locking. Your existing cart was preserved — please try a standard browser tab.";
+    }
+    return CART_LOCK_ERROR;
+  }
+
+  async function runExclusiveCartLock(fn) {
+    if (!hasWebLocks()) {
+      return {
+        ok: false,
+        locked: false,
+        code: "no_web_locks",
+        error: WEB_LOCKS_UNAVAILABLE_ERROR,
+        cart: safeLoadCart(),
+      };
+    }
+    try {
+      const value = await global.navigator.locks.request(
+        CART_LOCK_NAME,
+        { mode: "exclusive" },
+        function () {
+          return fn();
+        }
+      );
+      return Object.assign({ locked: true }, value);
+    } catch (err) {
+      return {
+        ok: false,
+        locked: false,
+        code: "lock_error",
+        error: mapCartLockError(err),
+        cart: safeLoadCart(),
+      };
+    }
+  }
+
+  async function addItemLocked(thali, quantity, status, Store) {
+    return runExclusiveCartLock(function () {
+      const current = loadCart();
+      return addItem(current, thali, quantity, status, Store);
+    });
+  }
+
+  async function updateItemQuantityLocked(thaliId, nextQuantity) {
+    return runExclusiveCartLock(function () {
+      const current = loadCart();
+      const updated = updateItemQuantity(current, thaliId, nextQuantity);
+      return { ok: true, cart: updated };
+    });
+  }
+
+  async function removeItemLocked(thaliId) {
+    return runExclusiveCartLock(function () {
+      const current = loadCart();
+      const updated = removeItem(current, thaliId);
+      return { ok: true, cart: updated };
+    });
+  }
+
+  async function clearCartIfMatchesLocked(expectedSnapshot) {
+    if (!hasWebLocks()) {
+      // Do NOT perform an unsafe non-atomic compare-then-delete across tabs.
+      return {
+        cleared: false,
+        reason: "no_web_locks",
+        locked: false,
+        cart: safeLoadCart(),
+      };
+    }
+    try {
+      return await global.navigator.locks.request(
+        CART_LOCK_NAME,
+        { mode: "exclusive" },
+        function () {
+          const current = loadCart();
+          if (serializeCartSnapshot(current) === expectedSnapshot) {
+            return {
+              cleared: true,
+              reason: "cleared",
+              locked: true,
+              cart: clearCart(),
+            };
+          }
+          return {
+            cleared: false,
+            reason: "changed",
+            locked: true,
+            cart: current,
+          };
+        }
+      );
+    } catch (err) {
+      return {
+        cleared: false,
+        reason: "lock_error",
+        locked: false,
+        error: mapCartLockError(err),
+        cart: safeLoadCart(),
+      };
+    }
   }
 
   function canAddThali(thali, status, Store) {
@@ -282,7 +440,12 @@
     const errors = {};
     const name = typeof form.name === "string" ? form.name.trim() : "";
     const mobileRaw = typeof form.mobile === "string" ? form.mobile.trim() : "";
-    const orderType = form.orderType === "pickup" ? "pickup" : "delivery";
+    const orderTypeRaw =
+      typeof form.orderType === "string" ? form.orderType.trim() : "";
+    const orderType =
+      orderTypeRaw === "delivery" || orderTypeRaw === "pickup"
+        ? orderTypeRaw
+        : "";
     const address = typeof form.address === "string" ? form.address.trim() : "";
     const instructions =
       typeof form.instructions === "string" ? form.instructions.trim() : "";
@@ -293,8 +456,10 @@
 
     if (!name) {
       errors.name = "Please enter your full name.";
-    } else if (name.length < 2) {
+    } else if (name.length < MIN_NAME_LENGTH) {
       errors.name = "Name must be at least 2 characters.";
+    } else if (name.length > MAX_NAME_LENGTH) {
+      errors.name = "Name must be 120 characters or fewer.";
     }
 
     if (!mobileRaw) {
@@ -304,17 +469,24 @@
         "Please enter a valid 10-digit Indian mobile number (starting with 6–9, optionally prefixed with +91).";
     }
 
-    if (form.orderType !== "delivery" && form.orderType !== "pickup") {
+    if (!orderType) {
       errors.orderType = "Please choose Delivery or Pickup.";
     }
 
     if (orderType === "delivery") {
       if (!address) {
         errors.address = "Please enter your full delivery address.";
-      } else if (address.length < 10) {
+      } else if (address.length < MIN_ADDRESS_LENGTH) {
         errors.address =
           "Please provide a complete address (building/flat, street, area, landmark).";
+      } else if (address.length > MAX_ADDRESS_LENGTH) {
+        errors.address = "Delivery address must be 500 characters or fewer.";
       }
+    }
+
+    if (instructions.length > MAX_INSTRUCTIONS_LENGTH) {
+      errors.instructions =
+        "Special instructions must be 500 characters or fewer.";
     }
 
     if (!paymentPreference) {
@@ -350,14 +522,27 @@
 
   global.ChamparanCart = {
     CART_STORAGE_KEY: CART_STORAGE_KEY,
+    CART_LOCK_NAME: CART_LOCK_NAME,
     DELIVERY_CHARGE: DELIVERY_CHARGE,
     MIN_QTY: MIN_QTY,
     MAX_QTY: MAX_QTY,
+    MIN_NAME_LENGTH: MIN_NAME_LENGTH,
+    MAX_NAME_LENGTH: MAX_NAME_LENGTH,
+    MIN_ADDRESS_LENGTH: MIN_ADDRESS_LENGTH,
+    MAX_ADDRESS_LENGTH: MAX_ADDRESS_LENGTH,
+    MAX_INSTRUCTIONS_LENGTH: MAX_INSTRUCTIONS_LENGTH,
+    MAX_ITEM_ENTRIES: MAX_ITEM_ENTRIES,
     createEmptyCart: createEmptyCart,
     clampQuantity: clampQuantity,
     loadCart: loadCart,
     saveCart: saveCart,
     clearCart: clearCart,
+    hasWebLocks: hasWebLocks,
+    serializeCartSnapshot: serializeCartSnapshot,
+    addItemLocked: addItemLocked,
+    updateItemQuantityLocked: updateItemQuantityLocked,
+    removeItemLocked: removeItemLocked,
+    clearCartIfMatchesLocked: clearCartIfMatchesLocked,
     canAddThali: canAddThali,
     addItem: addItem,
     updateItemQuantity: updateItemQuantity,

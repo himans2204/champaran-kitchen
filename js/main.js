@@ -4,6 +4,8 @@
   const Store = window.ChamparanStore;
   const MenuApi = window.ChamparanMenuApi;
   const Cart = window.ChamparanCart;
+  const OrderApi = window.ChamparanOrderApi;
+  const PENDING_ORDER_KEY = "champaran_kitchen_pending_order_v1";
 
   // 1. Mobile navigation toggle
   const navToggle = document.querySelector(".nav-toggle");
@@ -85,6 +87,295 @@
   };
   let checkoutErrors = {};
   let confirmedOrder = null;
+  let isSubmittingOrder = false;
+  let submitOrderError = "";
+  let cartMutationError = "";
+  let cartChangedDuringSubmit = false;
+  let cartCleanupNotice = "";
+  let confirmingCorruptedReset = false;
+  let pendingState = loadPendingIdempotency();
+  let pendingIdempotency = pendingState.status === "valid" ? pendingState.record : null;
+  let hasPendingReloadRecovery = pendingState.status === "valid";
+
+  function loadPendingIdempotency() {
+    let raw = null;
+    try {
+      const storage = window.sessionStorage;
+      if (!storage || typeof storage.getItem !== "function") {
+        return { status: "storage_error", record: null };
+      }
+      raw = storage.getItem(PENDING_ORDER_KEY);
+    } catch (_err) {
+      return { status: "storage_error", record: null };
+    }
+
+    if (!raw) {
+      return { status: "none", record: null };
+    }
+
+    try {
+      const parsed = JSON.parse(raw);
+      if (
+        parsed &&
+        typeof parsed === "object" &&
+        !Array.isArray(parsed) &&
+        typeof parsed.key === "string" &&
+        typeof parsed.digest === "string" &&
+        parsed.digest.trim().length > 0 &&
+        OrderApi &&
+        OrderApi.isValidIdempotencyKey(parsed.key)
+      ) {
+        return {
+          status: "valid",
+          record: { key: parsed.key, digest: parsed.digest },
+        };
+      }
+      return { status: "corrupted", record: null };
+    } catch (_err) {
+      return { status: "corrupted", record: null };
+    }
+  }
+
+  function savePendingIdempotency(record) {
+    if (!record) {
+      pendingState = { status: "none", record: null };
+      pendingIdempotency = null;
+      hasPendingReloadRecovery = false;
+      confirmingCorruptedReset = false;
+      try {
+        const storage = window.sessionStorage;
+        if (storage && typeof storage.removeItem === "function") {
+          storage.removeItem(PENDING_ORDER_KEY);
+        }
+      } catch (_err) {
+        // Best-effort cleanup after confirmed success or explicit reset
+      }
+      return { ok: true };
+    }
+
+    try {
+      const storage = window.sessionStorage;
+      if (
+        !storage ||
+        typeof storage.setItem !== "function" ||
+        typeof storage.getItem !== "function"
+      ) {
+        pendingState = { status: "storage_error", record: null };
+        pendingIdempotency = null;
+        return { ok: false };
+      }
+      const serialized = JSON.stringify(record);
+      storage.setItem(PENDING_ORDER_KEY, serialized);
+      if (storage.getItem(PENDING_ORDER_KEY) !== serialized) {
+        pendingState = { status: "storage_error", record: null };
+        pendingIdempotency = null;
+        return { ok: false };
+      }
+      pendingState = { status: "valid", record: record };
+      pendingIdempotency = record;
+      return { ok: true };
+    } catch (_err) {
+      pendingState = { status: "storage_error", record: null };
+      pendingIdempotency = null;
+      return { ok: false };
+    }
+  }
+
+  function getOrCreateIdempotencyKey(digest) {
+    const storageErrorMessage =
+      "Browser session storage is unavailable, so your order cannot be submitted safely. Your cart is preserved — please enable browser storage or try again in a standard browser window.";
+    const corruptedMessage =
+      "A saved pending-order record in this browser could not be read. A previous order may already have been submitted, so creating another order could duplicate it. Please review the recovery notice before resetting.";
+
+    // Always re-read storage dynamically (never permanently latch a transient failure).
+    const current = loadPendingIdempotency();
+    pendingState = current;
+    pendingIdempotency = current.status === "valid" ? current.record : null;
+
+    if (current.status === "storage_error") {
+      return { ok: false, error: storageErrorMessage };
+    }
+
+    if (current.status === "corrupted") {
+      return { ok: false, error: corruptedMessage };
+    }
+
+    if (current.status === "valid" && current.record.digest === digest) {
+      const verified = savePendingIdempotency(current.record);
+      if (!verified.ok) {
+        return { ok: false, error: storageErrorMessage };
+      }
+      return { ok: true, key: current.record.key };
+    }
+
+    const nextKey = OrderApi ? OrderApi.generateIdempotencyKey() : null;
+    if (!nextKey) {
+      return {
+        ok: false,
+        error:
+          "Could not prepare a secure order request in this browser. Your cart is preserved — please refresh and try again.",
+      };
+    }
+
+    const persisted = savePendingIdempotency({ key: nextKey, digest: digest });
+    if (!persisted.ok) {
+      return { ok: false, error: storageErrorMessage };
+    }
+    return { ok: true, key: nextKey };
+  }
+
+  function serializeCartSnapshot(cart) {
+    if (Cart && typeof Cart.serializeCartSnapshot === "function") {
+      return Cart.serializeCartSnapshot(cart);
+    }
+    return JSON.stringify({ service: null, items: [] });
+  }
+
+  function shouldShowPendingRecoveryNotice() {
+    return (
+      pendingState.status === "corrupted" ||
+      (hasPendingReloadRecovery && pendingState.status === "valid")
+    );
+  }
+
+  function buildPendingRecoveryNotice() {
+    const notice = document.createElement("div");
+
+    if (pendingState.status === "corrupted") {
+      notice.className = "order-alert";
+      notice.setAttribute("role", "alert");
+
+      const heading = document.createElement("strong");
+      heading.textContent = "Pending order record needs attention: ";
+      const msg = document.createElement("span");
+      msg.textContent =
+        "A previous order submission record in this browser could not be read. A previous order may already have been submitted, so creating another order could duplicate it. Ordering is paused until you explicitly reset this record.";
+      notice.append(heading, msg);
+
+      const controls = document.createElement("div");
+      controls.style.marginTop = "0.75rem";
+      controls.style.display = "flex";
+      controls.style.flexWrap = "wrap";
+      controls.style.gap = "0.5rem";
+
+      if (!confirmingCorruptedReset) {
+        const resetBtn = document.createElement("button");
+        resetBtn.type = "button";
+        resetBtn.id = "btn-reset-corrupted-pending";
+        resetBtn.className = "btn btn-secondary btn-sm";
+        resetBtn.textContent = "Reset Pending Record";
+        resetBtn.addEventListener("click", function () {
+          confirmingCorruptedReset = true;
+          renderAll();
+        });
+        controls.appendChild(resetBtn);
+      } else {
+        const riskText = document.createElement("p");
+        riskText.className = "form-hint";
+        riskText.textContent =
+          "Only continue if you understand a previous order may already have been submitted and you accept the risk of a duplicate order.";
+        notice.appendChild(riskText);
+
+        const confirmResetBtn = document.createElement("button");
+        confirmResetBtn.type = "button";
+        confirmResetBtn.id = "btn-confirm-reset-pending";
+        confirmResetBtn.className = "btn btn-primary btn-sm";
+        confirmResetBtn.textContent = "Confirm Reset (I Accept Duplicate Risk)";
+        confirmResetBtn.addEventListener("click", function () {
+          savePendingIdempotency(null);
+          submitOrderError = "";
+          renderAll();
+        });
+
+        const cancelBtn = document.createElement("button");
+        cancelBtn.type = "button";
+        cancelBtn.className = "btn btn-secondary btn-sm";
+        cancelBtn.textContent = "Cancel";
+        cancelBtn.addEventListener("click", function () {
+          confirmingCorruptedReset = false;
+          renderAll();
+        });
+
+        controls.append(confirmResetBtn, cancelBtn);
+      }
+
+      notice.appendChild(controls);
+      return notice;
+    }
+
+    notice.className = "demo-notice";
+    notice.setAttribute("role", "status");
+    notice.textContent =
+      "A previous order submission may still be awaiting confirmation. If you submit the exact same customer details and cart items again, your previous submission key will be reused safely so a duplicate order is not created.";
+    return notice;
+  }
+
+  function renderSafeFallbackConfirmation(order) {
+    const refText =
+      order && typeof order.orderReference === "string"
+        ? order.orderReference
+        : "";
+    if (orderFlowBody) {
+      try {
+        orderFlowBody.textContent = "";
+        const panel = document.createElement("div");
+        panel.className = "order-panel";
+        panel.setAttribute("role", "status");
+        const heading = document.createElement("h3");
+        heading.className = "confirm-banner-title";
+        heading.textContent = "Order Received — Awaiting Confirmation";
+        const refEl = document.createElement("p");
+        refEl.className = "confirm-ref";
+        refEl.textContent = refText;
+        const msg = document.createElement("p");
+        msg.className = "confirm-banner-text";
+        msg.textContent =
+          "Your order was successfully received by Champaran Kitchen. Please save this order reference and do NOT place a duplicate order. Payment has NOT been completed online.";
+        panel.append(heading, refEl, msg);
+        orderFlowBody.appendChild(panel);
+      } catch (_err) {
+        // Fall through to feedback banner below
+      }
+    }
+    if (orderFeedback) {
+      try {
+        orderFeedback.textContent =
+          "Order received — awaiting confirmation. Reference: " +
+          refText +
+          ". Please do not submit a duplicate order.";
+        orderFeedback.setAttribute("role", "status");
+        orderFeedback.hidden = false;
+      } catch (_err) {
+        // Nothing further we can safely touch
+      }
+    }
+  }
+
+  function buildOrderSubmissionInput() {
+    return {
+      name: checkoutDraft.name,
+      mobile: checkoutDraft.mobile,
+      orderType: checkoutDraft.orderType,
+      address:
+        checkoutDraft.orderType === "delivery" ? checkoutDraft.address : "",
+      instructions: checkoutDraft.instructions,
+      paymentPreference: checkoutDraft.paymentPreference,
+      items: cartState.items.map(function (item) {
+        return { thali_id: item.thaliId, quantity: item.quantity };
+      }),
+    };
+  }
+
+  function formatPlacedAtIST(isoString) {
+    if (typeof isoString !== "string" || !isoString) return "";
+    const parsed = new Date(isoString);
+    if (!Number.isFinite(parsed.getTime())) return isoString;
+    if (Store && typeof Store.getNowInKolkata === "function") {
+      const ist = Store.getNowInKolkata(parsed);
+      return ist.date + " " + ist.displayTime + " IST";
+    }
+    return isoString;
+  }
 
   function scrollToOrderFlow() {
     if (!orderFlowSection) return;
@@ -201,9 +492,16 @@
     if (checkoutBtn) {
       checkoutBtn.disabled = isStale || (summary ? !canProceed : checkoutBtn.disabled);
     }
-    const confirmBtn = document.getElementById("btn-confirm-demo-order");
+    const confirmBtn = document.getElementById("btn-confirm-order");
     if (confirmBtn) {
-      confirmBtn.disabled = isStale || (summary ? !canProceed : confirmBtn.disabled);
+      confirmBtn.disabled =
+        isSubmittingOrder ||
+        isStale ||
+        pendingState.status === "corrupted" ||
+        (summary ? !canProceed : confirmBtn.disabled);
+      confirmBtn.textContent = isSubmittingOrder
+        ? "Submitting Order…"
+        : "Confirm Order";
     }
   }
 
@@ -453,7 +751,7 @@
       addBtn.type = "button";
       addBtn.className = "btn-order";
       addBtn.textContent = "Add to Cart";
-      addBtn.addEventListener("click", function () {
+      addBtn.addEventListener("click", async function () {
         if (menuLoadStatus !== "ready" || !liveState || Boolean(refreshWarning)) {
           if (refreshWarning) {
             showStaleRefreshWarning();
@@ -470,18 +768,37 @@
           return t.id === thali.id;
         });
         const qtyToAdd = cardQuantities[thali.id] || 1;
-        const result = Cart.addItem(
-          cartState,
-          latestThali,
-          qtyToAdd,
-          latestStatus,
-          Store
-        );
-        if (!result.ok) {
-          showMenuFeedback(result.error, false);
+        addBtn.disabled = true;
+        let result;
+        try {
+          result = await Cart.addItemLocked(
+            latestThali,
+            qtyToAdd,
+            latestStatus,
+            Store
+          );
+        } catch (_err) {
+          result = {
+            ok: false,
+            error:
+              "Could not safely update your cart right now. Your existing cart was preserved — please try again.",
+          };
+        } finally {
+          addBtn.disabled = false;
+        }
+        if (!result || !result.ok) {
+          if (result && result.cart) {
+            cartState = result.cart;
+          }
+          showMenuFeedback(
+            (result && result.error) ||
+              "Could not safely update your cart right now. Your existing cart was preserved — please try again.",
+            false
+          );
           renderAll();
           return;
         }
+        cartMutationError = "";
         cartState = result.cart;
         cardQuantities[thali.id] = 1;
         if (currentStep === "confirmation") {
@@ -575,6 +892,10 @@
       const panel = document.createElement("div");
       panel.className = "order-panel cart-empty";
 
+      if (shouldShowPendingRecoveryNotice()) {
+        panel.appendChild(buildPendingRecoveryNotice());
+      }
+
       const title = document.createElement("h3");
       title.className = "cart-empty-title";
       title.textContent = "Your cart is empty";
@@ -601,6 +922,18 @@
 
     const itemsPanel = document.createElement("div");
     itemsPanel.className = "order-panel";
+
+    if (shouldShowPendingRecoveryNotice()) {
+      itemsPanel.appendChild(buildPendingRecoveryNotice());
+    }
+
+    if (cartMutationError) {
+      const mutErr = document.createElement("div");
+      mutErr.className = "order-alert";
+      mutErr.setAttribute("role", "alert");
+      mutErr.textContent = cartMutationError;
+      itemsPanel.appendChild(mutErr);
+    }
 
     const heading = document.createElement("h3");
     heading.className = "order-panel-title";
@@ -652,12 +985,32 @@
         buildQtyStepper(
           line.name,
           line.quantity,
-          function (nextQty) {
-            cartState = Cart.updateItemQuantity(
-              cartState,
-              line.thaliId,
-              nextQty
-            );
+          async function (nextQty) {
+            let result;
+            try {
+              result = await Cart.updateItemQuantityLocked(
+                line.thaliId,
+                nextQty
+              );
+            } catch (_err) {
+              result = {
+                ok: false,
+                error:
+                  "Could not safely update your cart right now. Your existing cart was preserved — please try again.",
+              };
+            }
+            if (!result || !result.ok) {
+              if (result && result.cart) {
+                cartState = result.cart;
+              }
+              cartMutationError =
+                (result && result.error) ||
+                "Could not safely update your cart right now. Your existing cart was preserved — please try again.";
+              renderAll();
+              return;
+            }
+            cartMutationError = "";
+            cartState = result.cart;
             renderAll();
           },
           Boolean(line.issue) || !status.isOpen
@@ -676,8 +1029,32 @@
       removeBtn.className = "btn-remove-cart";
       removeBtn.textContent = "Remove";
       removeBtn.setAttribute("aria-label", "Remove " + line.name + " from cart");
-      removeBtn.addEventListener("click", function () {
-        cartState = Cart.removeItem(cartState, line.thaliId);
+      removeBtn.addEventListener("click", async function () {
+        removeBtn.disabled = true;
+        let result;
+        try {
+          result = await Cart.removeItemLocked(line.thaliId);
+        } catch (_err) {
+          result = {
+            ok: false,
+            error:
+              "Could not safely remove the item right now. Your existing cart was preserved — please try again.",
+          };
+        } finally {
+          removeBtn.disabled = false;
+        }
+        if (!result || !result.ok) {
+          if (result && result.cart) {
+            cartState = result.cart;
+          }
+          cartMutationError =
+            (result && result.error) ||
+            "Could not safely remove the item right now. Your existing cart was preserved — please try again.";
+          renderAll();
+          return;
+        }
+        cartMutationError = "";
+        cartState = result.cart;
         renderAll();
       });
 
@@ -754,6 +1131,10 @@
 
     const formPanel = document.createElement("div");
     formPanel.className = "order-panel";
+
+    if (shouldShowPendingRecoveryNotice()) {
+      formPanel.appendChild(buildPendingRecoveryNotice());
+    }
 
     const heading = document.createElement("h3");
     heading.className = "order-panel-title";
@@ -934,7 +1315,12 @@
     instInput.addEventListener("input", function () {
       checkoutDraft.instructions = instInput.value;
     });
+    if (checkoutErrors.instructions) {
+      instInput.setAttribute("aria-invalid", "true");
+      instInput.setAttribute("aria-describedby", "co-instructions-error");
+    }
     instField.append(instLabel, instInput);
+    addFieldError(instField, "co-instructions", checkoutErrors.instructions);
     form.appendChild(instField);
 
     // Payment preference (UPI or Cash on Delivery — no real payment!)
@@ -1033,7 +1419,7 @@
     const miniNote = document.createElement("div");
     miniNote.className = "demo-notice";
     miniNote.textContent =
-      "Prototype only: no online payment gateway is connected and no real UPI charge will happen.";
+      "No online payment gateway is connected. UPI and Cash on Delivery are recorded as payment preferences only.";
     totalsPanel.appendChild(miniNote);
 
     layout.append(formPanel, totalsPanel);
@@ -1128,6 +1514,10 @@
     const reviewPanel = document.createElement("div");
     reviewPanel.className = "order-panel";
 
+    if (shouldShowPendingRecoveryNotice()) {
+      reviewPanel.appendChild(buildPendingRecoveryNotice());
+    }
+
     const heading = document.createElement("h3");
     heading.className = "order-panel-title";
     heading.textContent =
@@ -1137,6 +1527,18 @@
     reviewPanel.appendChild(buildSummaryTable(summary.lines));
     reviewPanel.appendChild(buildCustomerDetailsList(checkoutDraft));
 
+    if (submitOrderError) {
+      const errBox = document.createElement("div");
+      errBox.className = "order-alert";
+      errBox.setAttribute("role", "alert");
+      const strong = document.createElement("strong");
+      strong.textContent = "Could not place order: ";
+      const msg = document.createElement("span");
+      msg.textContent = submitOrderError;
+      errBox.append(strong, msg);
+      reviewPanel.appendChild(errBox);
+    }
+
     const actions = document.createElement("div");
     actions.className = "order-panel-actions is-row";
 
@@ -1144,7 +1546,10 @@
     backBtn.type = "button";
     backBtn.className = "btn btn-secondary";
     backBtn.textContent = "Go Back & Edit";
+    backBtn.disabled = isSubmittingOrder;
     backBtn.addEventListener("click", function () {
+      if (isSubmittingOrder) return;
+      submitOrderError = "";
       currentStep = "checkout";
       renderAll();
       scrollToOrderFlow();
@@ -1152,18 +1557,29 @@
 
     const confirmBtn = document.createElement("button");
     confirmBtn.type = "button";
-    confirmBtn.id = "btn-confirm-demo-order";
+    confirmBtn.id = "btn-confirm-order";
     confirmBtn.className = "btn btn-primary";
-    confirmBtn.textContent = "Confirm Demo Order";
-    confirmBtn.disabled = Boolean(refreshWarning);
-    confirmBtn.addEventListener("click", function () {
-      // Re-validate live state before generating demo confirmation
+    confirmBtn.textContent = isSubmittingOrder
+      ? "Submitting Order…"
+      : "Confirm Order";
+    confirmBtn.disabled =
+      isSubmittingOrder ||
+      Boolean(refreshWarning) ||
+      pendingState.status === "corrupted";
+    confirmBtn.addEventListener("click", async function () {
+      if (isSubmittingOrder) return;
+
+      // Re-validate live state before submitting to Supabase
       if (menuLoadStatus !== "ready" || !liveState) {
+        submitOrderError =
+          "Live menu data is unavailable right now. Your cart is preserved — please retry loading the menu.";
         currentStep = "cart";
         renderAll();
         return;
       }
       if (refreshWarning) {
+        submitOrderError =
+          "Latest menu could not be verified. Please retry refreshing the menu before placing your order.";
         showStaleRefreshWarning();
         syncStaleOrderControls();
         return;
@@ -1176,31 +1592,134 @@
         Store
       );
       if (!liveSummary.canCheckout) {
+        submitOrderError = "";
         currentStep = "cart";
         renderAll();
         return;
       }
 
-      confirmedOrder = {
-        reference: Cart.generateDemoOrderRef(liveStatus.now),
-        serviceLabel: liveStatus.activeLabel,
-        placedAtIST: liveStatus.now.date + " " + liveStatus.now.displayTime + " IST",
-        lines: liveSummary.lines.slice(),
-        itemCount: liveSummary.itemCount,
-        subtotal: liveSummary.subtotal,
-        deliveryCharge: liveSummary.deliveryCharge,
-        total: liveSummary.total,
-        customer: Object.assign({}, checkoutDraft),
-      };
-
-      cartState = Cart.clearCart();
-      currentStep = "confirmation";
-      if (orderFeedback) {
-        orderFeedback.hidden = true;
-        orderFeedback.textContent = "";
+      const validation = Cart.validateCheckoutForm(checkoutDraft);
+      if (!validation.valid) {
+        checkoutErrors = validation.errors;
+        currentStep = "checkout";
+        renderAll();
+        return;
       }
-      renderAll();
-      scrollToOrderFlow();
+      checkoutDraft = validation.cleaned;
+
+      if (!OrderApi || typeof OrderApi.placeOrder !== "function") {
+        submitOrderError =
+          "Ordering service is currently unavailable. Your cart is preserved — please try again later.";
+        renderAll();
+        return;
+      }
+
+      const submissionInput = buildOrderSubmissionInput();
+      const digest = OrderApi.buildPayloadDigest(submissionInput);
+      if (!digest) {
+        submitOrderError =
+          "Could not prepare your order details. Your cart is preserved — please review your cart and try again.";
+        renderAll();
+        return;
+      }
+
+      const keyResult = getOrCreateIdempotencyKey(digest);
+      if (!keyResult || !keyResult.ok || !keyResult.key) {
+        submitOrderError =
+          (keyResult && keyResult.error) ||
+          "Browser session storage is unavailable, so your order cannot be submitted safely. Your cart is preserved.";
+        renderAll();
+        return;
+      }
+      const idempotencyKey = keyResult.key;
+      const submittedCartSnapshot = serializeCartSnapshot(cartState);
+      cartChangedDuringSubmit = false;
+      cartCleanupNotice = "";
+
+      submitOrderError = "";
+      isSubmittingOrder = true;
+      confirmBtn.disabled = true;
+      confirmBtn.textContent = "Submitting Order…";
+      backBtn.disabled = true;
+
+      let res;
+      try {
+        res = await OrderApi.placeOrder(submissionInput, idempotencyKey);
+      } catch (_err) {
+        res = {
+          ok: false,
+          code: "network",
+          error:
+            "Could not reach the server to confirm your order. Your cart is preserved — please retry without changing your order.",
+        };
+      } finally {
+        isSubmittingOrder = false;
+      }
+
+      if (!res || !res.ok || !res.order) {
+        // If another tab updated the cart while submitting, preserve the newer cart.
+        if (cartChangedDuringSubmit) {
+          cartState = Cart.loadCart();
+          cartChangedDuringSubmit = false;
+        }
+        // On explicit conflict (key reused for different payload), clear only the stale key.
+        // On network/timeout/server/validation errors, keep BOTH cart and idempotency key.
+        if (res && res.code === "idempotency_conflict") {
+          savePendingIdempotency(null);
+        }
+        submitOrderError =
+          (res && res.error) ||
+          "Could not complete your order right now. Your cart is preserved — please try again.";
+        renderAll();
+        return;
+      }
+
+      // Database commit is now confirmed. Treat as success regardless of later DOM/storage errors.
+      confirmedOrder = Object.assign({}, res.order);
+      submitOrderError = "";
+      currentStep = "confirmation";
+      savePendingIdempotency(null);
+
+      try {
+        const clearResult = await Cart.clearCartIfMatchesLocked(
+          submittedCartSnapshot
+        );
+        cartState = clearResult.cart;
+        if (clearResult.cleared) {
+          cartCleanupNotice = "";
+        } else if (clearResult.reason === "no_web_locks") {
+          cartCleanupNotice =
+            "Your order is confirmed, but this browser cannot safely auto-clear your cart across tabs. Please review and clear your cart manually.";
+        } else if (clearResult.reason === "lock_error") {
+          cartCleanupNotice =
+            "Your order is confirmed, but automatic cart cleanup could not acquire the cart lock. Please review and clear your cart manually.";
+        } else {
+          cartCleanupNotice =
+            "Your newer cart changes from another tab were preserved.";
+        }
+      } catch (_err) {
+        cartCleanupNotice =
+          "Your order is confirmed, but automatic cart cleanup could not complete. Please review and clear your cart manually.";
+      } finally {
+        cartChangedDuringSubmit = false;
+      }
+
+      try {
+        if (orderFeedback) {
+          orderFeedback.hidden = true;
+          orderFeedback.textContent = "";
+        }
+        renderAll();
+      } catch (_err) {
+        renderSafeFallbackConfirmation(confirmedOrder);
+        return;
+      }
+
+      try {
+        scrollToOrderFlow();
+      } catch (_err) {
+        // Scrolling failure must never affect confirmed order state
+      }
     });
 
     actions.append(backBtn, confirmBtn);
@@ -1210,7 +1729,7 @@
     const notice = document.createElement("div");
     notice.className = "demo-notice";
     notice.textContent =
-      "Frontend demonstration only. Confirming creates a demo reference number — the shop will NOT receive this order.";
+      "Final prices and availability are verified by the server. Payment is not charged online — UPI and Cash on Delivery are preferences only.";
     totalsPanel.appendChild(notice);
 
     layout.append(reviewPanel, totalsPanel);
@@ -1224,84 +1743,125 @@
       return;
     }
 
-    const panel = document.createElement("div");
-    panel.className = "order-panel";
+    try {
+      const panel = document.createElement("div");
+      panel.className = "order-panel";
 
-    const banner = document.createElement("div");
-    banner.className = "confirm-banner";
-    banner.setAttribute("role", "status");
+      const banner = document.createElement("div");
+      banner.className = "confirm-banner";
+      banner.setAttribute("role", "status");
 
-    const title = document.createElement("h3");
-    title.className = "confirm-banner-title";
-    title.textContent = "Demo Order Reference Created (Not Sent to Shop)";
+      const title = document.createElement("h3");
+      title.className = "confirm-banner-title";
+      title.textContent = "Order Received — Awaiting Confirmation";
 
-    const ref = document.createElement("p");
-    ref.className = "confirm-ref";
-    ref.textContent = confirmedOrder.reference;
+      const ref = document.createElement("p");
+      ref.className = "confirm-ref";
+      ref.textContent = confirmedOrder.orderReference;
 
-    const note = document.createElement("p");
-    note.className = "confirm-banner-text";
-    note.innerHTML =
-      "<strong>Frontend demonstration only:</strong> Champaran Kitchen has <strong>NOT</strong> received this order, no payment has been processed, and this order is not saved in a central system or order tracker.";
+      const note = document.createElement("p");
+      note.className = "confirm-banner-text";
+      note.textContent =
+        "Your order has been received by Champaran Kitchen and is awaiting confirmation. Payment has NOT been completed online — " +
+        (confirmedOrder.paymentPreference === "upi"
+          ? "UPI is recorded as your payment preference only."
+          : "you selected Cash on Delivery.") +
+        (confirmedOrder.idempotentReplay
+          ? " (Showing your previously confirmed order reference.)"
+          : "") +
+        (cartCleanupNotice ? " " + cartCleanupNotice : "");
 
-    const meta = document.createElement("p");
-    meta.className = "form-hint";
-    meta.style.marginTop = "0.5rem";
-    meta.textContent =
-      "Service: " +
-      confirmedOrder.serviceLabel +
-      " · Created at " +
-      confirmedOrder.placedAtIST;
+      const meta = document.createElement("p");
+      meta.className = "form-hint";
+      meta.style.marginTop = "0.5rem";
+      meta.textContent =
+        "Service: " +
+        confirmedOrder.serviceLabel +
+        " · Order Type: " +
+        (confirmedOrder.orderType === "pickup" ? "Pickup" : "Delivery (Free)") +
+        " · Placed at " +
+        formatPlacedAtIST(confirmedOrder.placedAt);
 
-    banner.append(title, ref, note, meta);
-    panel.appendChild(banner);
+      banner.append(title, ref, note, meta);
+      panel.appendChild(banner);
 
-    panel.appendChild(buildSummaryTable(confirmedOrder.lines));
-    panel.appendChild(buildCustomerDetailsList(confirmedOrder.customer));
+      panel.appendChild(buildSummaryTable(confirmedOrder.lines));
 
-    const totalsWrap = document.createElement("div");
-    totalsWrap.style.marginTop = "1.25rem";
-    totalsWrap.appendChild(
-      buildTotalsPanel(
-        {
-          itemCount: confirmedOrder.itemCount,
-          subtotal: confirmedOrder.subtotal,
-          deliveryCharge: confirmedOrder.deliveryCharge,
-          total: confirmedOrder.total,
-        },
-        "Order Total"
-      )
-    );
-    panel.appendChild(totalsWrap);
+      // Privacy: do NOT display customer mobile number or delivery address unnecessarily.
+      const orderInfoDl = document.createElement("dl");
+      orderInfoDl.className = "summary-dl";
+      [
+        [
+          "Order Type",
+          confirmedOrder.orderType === "pickup" ? "Pickup" : "Delivery (Free)",
+        ],
+        [
+          "Payment Preference",
+          confirmedOrder.paymentPreference === "upi"
+            ? "UPI (preference only)"
+            : "Cash on Delivery",
+        ],
+        ["Order Status", confirmedOrder.orderStatus],
+        ["Payment Status", confirmedOrder.paymentStatus + " (not charged online)"],
+      ].forEach(function (pair) {
+        const wrap = document.createElement("div");
+        wrap.className = "summary-dl-item";
+        const dt = document.createElement("dt");
+        dt.textContent = pair[0];
+        const dd = document.createElement("dd");
+        dd.textContent = pair[1];
+        wrap.append(dt, dd);
+        orderInfoDl.appendChild(wrap);
+      });
+      panel.appendChild(orderInfoDl);
 
-    const actions = document.createElement("div");
-    actions.className = "order-panel-actions";
-    const newBtn = document.createElement("button");
-    newBtn.type = "button";
-    newBtn.className = "btn btn-primary";
-    newBtn.textContent = "Start New Order";
-    newBtn.addEventListener("click", function () {
-      confirmedOrder = null;
-      checkoutDraft = {
-        name: "",
-        mobile: "",
-        orderType: "delivery",
-        address: "",
-        instructions: "",
-        paymentPreference: "cod",
-      };
-      checkoutErrors = {};
-      currentStep = "cart";
-      renderAll();
-      const menuSection = document.getElementById("menu");
-      if (menuSection) {
-        menuSection.scrollIntoView({ behavior: "smooth", block: "start" });
-      }
-    });
-    actions.appendChild(newBtn);
-    panel.appendChild(actions);
+      const totalsWrap = document.createElement("div");
+      totalsWrap.style.marginTop = "1.25rem";
+      totalsWrap.appendChild(
+        buildTotalsPanel(
+          {
+            itemCount: confirmedOrder.itemCount,
+            subtotal: confirmedOrder.subtotal,
+            deliveryCharge: confirmedOrder.deliveryCharge,
+            total: confirmedOrder.total,
+          },
+          "Order Total"
+        )
+      );
+      panel.appendChild(totalsWrap);
 
-    orderFlowBody.appendChild(panel);
+      const actions = document.createElement("div");
+      actions.className = "order-panel-actions";
+      const newBtn = document.createElement("button");
+      newBtn.type = "button";
+      newBtn.className = "btn btn-primary";
+      newBtn.textContent = "Start New Order";
+      newBtn.addEventListener("click", function () {
+        confirmedOrder = null;
+        cartCleanupNotice = "";
+        checkoutDraft = {
+          name: "",
+          mobile: "",
+          orderType: "delivery",
+          address: "",
+          instructions: "",
+          paymentPreference: "cod",
+        };
+        checkoutErrors = {};
+        currentStep = "cart";
+        renderAll();
+        const menuSection = document.getElementById("menu");
+        if (menuSection) {
+          menuSection.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+      });
+      actions.appendChild(newBtn);
+      panel.appendChild(actions);
+
+      orderFlowBody.appendChild(panel);
+    } catch (_err) {
+      renderSafeFallbackConfirmation(confirmedOrder);
+    }
   }
 
   function getRawCartItemCount() {
@@ -1490,12 +2050,13 @@
       updateStepIndicator();
 
       const skipOrderFlowRerender =
-        preserveActiveForm &&
-        (currentStep === "checkout" ||
-          currentStep === "summary" ||
-          currentStep === "confirmation" ||
-          (currentStep === "cart" && isOrderFlowFocused())) &&
-        !serviceChanged;
+        isSubmittingOrder ||
+        (preserveActiveForm &&
+          (currentStep === "checkout" ||
+            currentStep === "summary" ||
+            currentStep === "confirmation" ||
+            (currentStep === "cart" && isOrderFlowFocused())) &&
+          !serviceChanged);
 
       if (!skipOrderFlowRerender) {
         orderFlowBody.textContent = "";
@@ -1627,6 +2188,10 @@
   // Sync customer cart across tabs without ever reading or modifying owner localStorage
   window.addEventListener("storage", function (event) {
     if (Cart && event.key === Cart.CART_STORAGE_KEY) {
+      if (isSubmittingOrder) {
+        cartChangedDuringSubmit = true;
+        return;
+      }
       cartState = Cart.loadCart();
       renderAll();
     }
