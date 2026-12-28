@@ -146,11 +146,11 @@
           </p>
           <p class="prototype-banner-text">
             Signed-in access is verified through Supabase Auth and
-            <code>public.owner_users</code>. Menu, availability, and schedule
-            changes save directly to <strong>Supabase</strong>. The customer
-            website has not yet been connected to live Supabase data, and any
-            existing browser <code>localStorage</code> data is preserved
-            untouched.
+            <code>public.owner_users</code>. Orders, menu, availability, and
+            schedule changes read from and save directly to
+            <strong>Supabase</strong>. The customer website reads the live
+            Supabase menu and submits orders through Supabase. Any existing
+            browser <code>localStorage</code> data is preserved untouched.
           </p>
         </aside>
 
@@ -194,14 +194,100 @@
           hidden
         ></div>
 
-        <!-- Section A: Menu Management -->
+        <!-- Section A: Orders Management -->
+        <section
+          class="owner-section owner-orders-section"
+          id="owner-orders-section"
+          aria-labelledby="orders-mgmt-heading"
+        >
+          <div class="owner-section-head owner-orders-head">
+            <div>
+              <p class="eyebrow">Section A</p>
+              <h1 class="section-title" id="orders-mgmt-heading">Orders</h1>
+              <p class="owner-section-desc">
+                Manage incoming Lunch and Dinner orders from Supabase. Payment
+                status is read-only. Auto-refreshes every 30 seconds while this
+                page is visible.
+              </p>
+            </div>
+            <div class="orders-refresh-group">
+              <p
+                class="orders-last-refreshed"
+                id="orders-last-refreshed"
+                aria-live="polite"
+              >
+                Last refreshed: not yet loaded
+              </p>
+              <button
+                class="btn btn-secondary btn-sm"
+                type="button"
+                id="btn-orders-refresh"
+                disabled
+              >
+                Refresh Orders
+              </button>
+            </div>
+          </div>
+
+          <div class="orders-toolbar" aria-label="Order filters">
+            <label class="field orders-filter-field">
+              <span class="field-label">Status</span>
+              <select class="input" id="orders-filter-status">
+                <option value="active">Active</option>
+                <option value="all">All</option>
+                <option value="completed">Completed</option>
+                <option value="cancelled">Cancelled</option>
+              </select>
+            </label>
+
+            <label class="field orders-filter-field">
+              <span class="field-label">Service</span>
+              <select class="input" id="orders-filter-service">
+                <option value="all">All</option>
+                <option value="lunch">Lunch</option>
+                <option value="dinner">Dinner</option>
+              </select>
+            </label>
+          </div>
+
+          <div
+            class="owner-feedback"
+            id="orders-feedback"
+            role="status"
+            aria-live="polite"
+            hidden
+          ></div>
+
+          <div
+            class="owner-stale-warning"
+            id="orders-stale-warning"
+            role="status"
+            aria-live="polite"
+            hidden
+          ></div>
+
+          <div
+            class="owner-error-box"
+            id="orders-error-box"
+            role="alert"
+            hidden
+          ></div>
+
+          <p class="orders-more-note" id="orders-more-note" hidden></p>
+
+          <div class="owner-orders-list" id="owner-orders-list">
+            <!-- Populated by js/owner-orders.js -->
+          </div>
+        </section>
+
+        <!-- Section B: Menu Management -->
         <section class="owner-section" aria-labelledby="menu-mgmt-heading">
           <div class="owner-section-head">
             <div>
-              <p class="eyebrow">Section A</p>
-              <h1 class="section-title" id="menu-mgmt-heading">
+              <p class="eyebrow">Section B</p>
+              <h2 class="section-title" id="menu-mgmt-heading">
                 Menu Management
-              </h1>
+              </h2>
               <p class="owner-section-desc">
                 Edit the four permanent thali categories. Veg Thali has separate
                 Lunch and Dinner contents; Egg, Chicken, and Mutton Thalis share
@@ -242,11 +328,11 @@
           </div>
         </section>
 
-        <!-- Section B: Lunch and Dinner Schedule Management -->
+        <!-- Section C: Lunch and Dinner Schedule Management -->
         <section class="owner-section" aria-labelledby="schedule-mgmt-heading">
           <div class="owner-section-head">
             <div>
-              <p class="eyebrow">Section B</p>
+              <p class="eyebrow">Section C</p>
               <h2 class="section-title" id="schedule-mgmt-heading">
                 Lunch &amp; Dinner Schedule
               </h2>
@@ -397,7 +483,7 @@
 
     <footer class="site-footer owner-footer">
       <div class="container footer-bottom">
-        <p>Champaran Kitchen &middot; Owner Dashboard (Saves to Supabase &middot; Customer site not yet connected &middot; Existing localStorage preserved)</p>
+        <p>Champaran Kitchen &middot; Owner Dashboard (Connected to Supabase &middot; Existing localStorage preserved)</p>
       </div>
     </footer>
 
@@ -410,6 +496,7 @@
     <script src="js/store.js" defer></script>
     <script src="js/owner-auth.js" defer></script>
     <script src="js/owner-api.js" defer></script>
+    <script src="js/owner-orders.js" defer></script>
     <script src="js/owner.js" defer></script>
   </body>
 </html>

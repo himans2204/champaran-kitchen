@@ -755,7 +755,7 @@
       renderMenuEditors();
       updateStatusClock();
       showFeedback(
-        "Menu changes saved to Supabase. Note: the customer website is not yet connected to live Supabase data."
+        "Menu changes saved to Supabase."
       );
     } catch (err) {
       if (saveGen !== loadGeneration) return;
@@ -800,7 +800,7 @@
       renderScheduleInputs();
       updateStatusClock();
       showFeedback(
-        "Lunch & Dinner schedule saved to Supabase (Asia/Kolkata). Note: the customer website is not yet connected to live Supabase data."
+        "Lunch & Dinner schedule saved to Supabase (Asia/Kolkata)."
       );
     } catch (err) {
       if (saveGen !== loadGeneration) return;
@@ -835,6 +835,13 @@
       window.clearInterval(clockTimer);
     }
     clockTimer = window.setInterval(updateStatusClock, 1000);
+
+    if (
+      window.ChamparanOwnerOrders &&
+      typeof window.ChamparanOwnerOrders.init === "function"
+    ) {
+      window.ChamparanOwnerOrders.init();
+    }
 
     if (!Api || typeof Api.loadDashboardData !== "function") {
       if (currentGen !== loadGeneration) return;
@@ -902,6 +909,12 @@
     if (clockTimer) {
       window.clearInterval(clockTimer);
       clockTimer = null;
+    }
+    if (
+      window.ChamparanOwnerOrders &&
+      typeof window.ChamparanOwnerOrders.destroy === "function"
+    ) {
+      window.ChamparanOwnerOrders.destroy();
     }
     draftState = Store.createDefaultState();
     publishedState = Store.createDefaultState();
