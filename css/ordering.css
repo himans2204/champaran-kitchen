@@ -697,3 +697,30 @@
   text-align: right;
   white-space: nowrap;
 }
+
+/* Turnstile verification container (Phase 2E.5A) */
+.turnstile-wrap {
+  margin-top: 1.15rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  align-items: flex-start;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.turnstile-label {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.turnstile-status {
+  font-size: 0.86rem;
+  color: var(--ink-muted);
+}
+
+.turnstile-status.is-error {
+  color: #6b2416;
+  font-weight: 600;
+}

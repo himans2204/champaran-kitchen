@@ -93,6 +93,10 @@
   let cartChangedDuringSubmit = false;
   let cartCleanupNotice = "";
   let confirmingCorruptedReset = false;
+  let turnstileToken = "";
+  let turnstileWidgetId = null;
+  let turnstileError = "";
+  let turnstileLoadTimer = null;
   let pendingState = loadPendingIdempotency();
   let pendingIdempotency = pendingState.status === "valid" ? pendingState.record : null;
   let hasPendingReloadRecovery = pendingState.status === "valid";
@@ -498,6 +502,8 @@
         isSubmittingOrder ||
         isStale ||
         pendingState.status === "corrupted" ||
+        !turnstileToken ||
+        Boolean(turnstileError) ||
         (summary ? !canProceed : confirmBtn.disabled);
       confirmBtn.textContent = isSubmittingOrder
         ? "Submitting Order…"
@@ -1501,6 +1507,155 @@
     return dl;
   }
 
+  function clearTurnstileLoadTimer() {
+    if (turnstileLoadTimer !== null) {
+      window.clearTimeout(turnstileLoadTimer);
+      turnstileLoadTimer = null;
+    }
+  }
+
+  function removeTurnstileWidget() {
+    clearTurnstileLoadTimer();
+    if (
+      turnstileWidgetId !== null &&
+      window.turnstile &&
+      typeof window.turnstile.remove === "function"
+    ) {
+      try {
+        window.turnstile.remove(turnstileWidgetId);
+      } catch (_err) {
+        // Ignore teardown errors
+      }
+    }
+    turnstileWidgetId = null;
+    turnstileToken = "";
+    turnstileError = "";
+  }
+
+  function resetTurnstileToken() {
+    turnstileToken = "";
+    if (
+      turnstileWidgetId !== null &&
+      window.turnstile &&
+      typeof window.turnstile.reset === "function"
+    ) {
+      try {
+        window.turnstile.reset(turnstileWidgetId);
+      } catch (_err) {
+        // Ignore reset error; token stays cleared
+      }
+    }
+  }
+
+  function syncConfirmButtonState() {
+    const btn = document.getElementById("btn-confirm-order");
+    if (!btn) return;
+    btn.disabled =
+      isSubmittingOrder ||
+      Boolean(refreshWarning) ||
+      pendingState.status === "corrupted" ||
+      !turnstileToken ||
+      Boolean(turnstileError);
+  }
+
+  function mountTurnstileWidget(container, statusEl) {
+    removeTurnstileWidget();
+    const siteKey =
+      OrderApi && typeof OrderApi.getTurnstileSiteKey === "function"
+        ? OrderApi.getTurnstileSiteKey()
+        : "";
+    if (!siteKey) {
+      turnstileError =
+        "Security verification is not configured for this site yet.";
+      if (statusEl) {
+        statusEl.textContent = turnstileError;
+        statusEl.classList.add("is-error");
+      }
+      syncConfirmButtonState();
+      return;
+    }
+
+    function attemptRender(attemptsLeft) {
+      if (currentStep !== "summary") return;
+      if (window.turnstile && typeof window.turnstile.render === "function") {
+        try {
+          turnstileWidgetId = window.turnstile.render(container, {
+            sitekey: siteKey,
+            action: "place_order",
+            theme: "light",
+            callback: function (token) {
+              turnstileToken = typeof token === "string" ? token.trim() : "";
+              turnstileError = "";
+              if (statusEl) {
+                statusEl.textContent = "Security check complete.";
+                statusEl.classList.remove("is-error");
+              }
+              syncConfirmButtonState();
+            },
+            "expired-callback": function () {
+              turnstileToken = "";
+              turnstileError = "";
+              if (statusEl) {
+                statusEl.textContent =
+                  "Security check expired. Please verify again before ordering.";
+                statusEl.classList.add("is-error");
+              }
+              syncConfirmButtonState();
+            },
+            "error-callback": function () {
+              turnstileToken = "";
+              turnstileError =
+                "Security verification failed to load. Please retry or disable content blockers.";
+              if (statusEl) {
+                statusEl.textContent = turnstileError;
+                statusEl.classList.add("is-error");
+              }
+              syncConfirmButtonState();
+            },
+          });
+          if (statusEl) {
+            statusEl.textContent = "Please complete the security check above.";
+            statusEl.classList.remove("is-error");
+          }
+          syncConfirmButtonState();
+        } catch (_err) {
+          turnstileToken = "";
+          turnstileError =
+            "Could not display security verification. Please reload the page.";
+          if (statusEl) {
+            statusEl.textContent = turnstileError;
+            statusEl.classList.add("is-error");
+          }
+          syncConfirmButtonState();
+        }
+        return;
+      }
+
+      if (attemptsLeft <= 0) {
+        turnstileToken = "";
+        turnstileError =
+          "Security verification could not load. Please disable content blockers and reload to place your order.";
+        if (statusEl) {
+          statusEl.textContent = turnstileError;
+          statusEl.classList.add("is-error");
+        }
+        syncConfirmButtonState();
+        return;
+      }
+
+      turnstileLoadTimer = window.setTimeout(function () {
+        turnstileLoadTimer = null;
+        attemptRender(attemptsLeft - 1);
+      }, 250);
+    }
+
+    if (statusEl) {
+      statusEl.textContent = "Loading security verification…";
+      statusEl.classList.remove("is-error");
+    }
+    attemptRender(20);
+  }
+
   function renderSummaryView(summary, status) {
     if (!summary.canCheckout) {
       currentStep = "cart";
@@ -1526,6 +1681,22 @@
 
     reviewPanel.appendChild(buildSummaryTable(summary.lines));
     reviewPanel.appendChild(buildCustomerDetailsList(checkoutDraft));
+
+    // Turnstile security verification widget (rendered explicitly on Summary step)
+    const turnstileWrap = document.createElement("div");
+    turnstileWrap.className = "turnstile-wrap";
+    const turnstileLabel = document.createElement("span");
+    turnstileLabel.className = "turnstile-label";
+    turnstileLabel.textContent = "Security Verification";
+    const turnstileWidgetEl = document.createElement("div");
+    turnstileWidgetEl.id = "turnstile-widget";
+    const turnstileStatusEl = document.createElement("p");
+    turnstileStatusEl.id = "turnstile-status";
+    turnstileStatusEl.className = "turnstile-status";
+    turnstileStatusEl.setAttribute("role", "status");
+    turnstileStatusEl.setAttribute("aria-live", "polite");
+    turnstileWrap.append(turnstileLabel, turnstileWidgetEl, turnstileStatusEl);
+    reviewPanel.appendChild(turnstileWrap);
 
     if (submitOrderError) {
       const errBox = document.createElement("div");
@@ -1565,7 +1736,9 @@
     confirmBtn.disabled =
       isSubmittingOrder ||
       Boolean(refreshWarning) ||
-      pendingState.status === "corrupted";
+      pendingState.status === "corrupted" ||
+      !turnstileToken ||
+      Boolean(turnstileError);
     confirmBtn.addEventListener("click", async function () {
       if (isSubmittingOrder) return;
 
@@ -1614,6 +1787,14 @@
         return;
       }
 
+      const currentTurnstileToken = turnstileToken;
+      if (!currentTurnstileToken || turnstileError) {
+        submitOrderError =
+          "Please complete the security verification before placing your order.";
+        renderAll();
+        return;
+      }
+
       const submissionInput = buildOrderSubmissionInput();
       const digest = OrderApi.buildPayloadDigest(submissionInput);
       if (!digest) {
@@ -1644,7 +1825,11 @@
 
       let res;
       try {
-        res = await OrderApi.placeOrder(submissionInput, idempotencyKey);
+        res = await OrderApi.placeOrder(
+          submissionInput,
+          idempotencyKey,
+          currentTurnstileToken
+        );
       } catch (_err) {
         res = {
           ok: false,
@@ -1657,13 +1842,16 @@
       }
 
       if (!res || !res.ok || !res.order) {
+        // Turnstile tokens are single-use: always reset token on failed attempt
+        // while keeping BOTH cart and idempotency key for safe retry.
+        resetTurnstileToken();
         // If another tab updated the cart while submitting, preserve the newer cart.
         if (cartChangedDuringSubmit) {
           cartState = Cart.loadCart();
           cartChangedDuringSubmit = false;
         }
         // On explicit conflict (key reused for different payload), clear only the stale key.
-        // On network/timeout/server/validation errors, keep BOTH cart and idempotency key.
+        // On network/timeout/server/validation/bot-check/rate-limit errors, keep BOTH cart and idempotency key.
         if (res && res.code === "idempotency_conflict") {
           savePendingIdempotency(null);
         }
@@ -1675,6 +1863,7 @@
       }
 
       // Database commit is now confirmed. Treat as success regardless of later DOM/storage errors.
+      removeTurnstileWidget();
       confirmedOrder = Object.assign({}, res.order);
       submitOrderError = "";
       currentStep = "confirmation";
@@ -1734,6 +1923,7 @@
 
     layout.append(reviewPanel, totalsPanel);
     orderFlowBody.appendChild(layout);
+    mountTurnstileWidget(turnstileWidgetEl, turnstileStatusEl);
   }
 
   function renderConfirmationView() {
@@ -2059,6 +2249,9 @@
           !serviceChanged);
 
       if (!skipOrderFlowRerender) {
+        if (currentStep !== "summary") {
+          removeTurnstileWidget();
+        }
         orderFlowBody.textContent = "";
 
         if (currentStep === "confirmation") {

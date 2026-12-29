@@ -2,17 +2,18 @@
   "use strict";
 
   /* ==========================================================================
-   * Champaran Kitchen — Customer Real Order API (Phase 2E.4B)
+   * Champaran Kitchen — Customer Real Order API (Phase 2E.5A)
    * --------------------------------------------------------------------------
-   * Exposes window.ChamparanOrderApi to submit orders exclusively via the
-   * 8-argument public.place_order(...) Supabase RPC defined in
-   * supabase/migrations/202612280001_order_lifecycle_and_idempotency.sql.
+   * Exposes window.ChamparanOrderApi to submit orders exclusively through the
+   * protected `submit-order` Supabase Edge Function (Cloudflare Turnstile +
+   * atomic server-side rate limiting + authoritative 8-arg place_order RPC).
    *
    * SECURITY RULES:
+   *   - Never calls public.place_order directly from the browser.
    *   - Never sends client-calculated prices, subtotals, delivery fees, totals,
    *     service_id, order_status, payment_status, or availability.
-   *   - Never uses service-role credentials.
-   *   - Never logs customer PII (name, mobile, delivery address, instructions).
+   *   - Never uses service-role or Turnstile secret keys in frontend code.
+   *   - Never logs customer PII, tokens, or credentials.
    *   - Never touches localStorage.
    * ========================================================================== */
 
@@ -21,6 +22,11 @@
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   var ORDER_REF_RE = /^CK-\d{8}-[A-Z2-9]{6}$/;
   var MOBILE_RE = /^[6-9][0-9]{9}$/;
+  var SUPABASE_URL_RE = /^https:\/\/[a-z0-9.-]+$/i;
+  var PLACEHOLDER_URL = "YOUR_SUPABASE_PROJECT_URL";
+  var PLACEHOLDER_KEY = "YOUR_SUPABASE_PUBLISHABLE_KEY";
+  var PLACEHOLDER_SITE_KEY = "YOUR_TURNSTILE_SITE_KEY";
+  var MAX_TURNSTILE_TOKEN_LENGTH = 2048;
 
   var MIN_NAME_LENGTH = 2;
   var MAX_NAME_LENGTH = 120;
@@ -31,13 +37,43 @@
   var MIN_QTY = 1;
   var MAX_QTY = 25;
 
-  function getClient() {
-    var wrapper = global.ChamparanSupabase;
-    if (!wrapper) return null;
-    if (typeof wrapper.getClient === "function") {
-      return wrapper.getClient() || null;
+  function getOrderEndpointConfig() {
+    var cfg = global.CHAMPARAN_CONFIG;
+    if (!isPlainObject(cfg)) {
+      return { ok: false, reason: "missing_config" };
     }
-    return wrapper.client || null;
+    var rawUrl =
+      typeof cfg.supabaseUrl === "string" ? cfg.supabaseUrl.trim().replace(/\/+$/, "") : "";
+    var rawKey =
+      typeof cfg.supabasePublishableKey === "string"
+        ? cfg.supabasePublishableKey.trim()
+        : "";
+    var rawSiteKey =
+      typeof cfg.turnstileSiteKey === "string" ? cfg.turnstileSiteKey.trim() : "";
+
+    if (
+      !rawUrl ||
+      rawUrl === PLACEHOLDER_URL ||
+      !SUPABASE_URL_RE.test(rawUrl) ||
+      !rawKey ||
+      rawKey === PLACEHOLDER_KEY ||
+      !rawSiteKey ||
+      rawSiteKey === PLACEHOLDER_SITE_KEY
+    ) {
+      return { ok: false, reason: "unconfigured" };
+    }
+
+    return {
+      ok: true,
+      endpointUrl: rawUrl + "/functions/v1/submit-order",
+      publishableKey: rawKey,
+      turnstileSiteKey: rawSiteKey,
+    };
+  }
+
+  function getTurnstileSiteKey() {
+    var cfg = getOrderEndpointConfig();
+    return cfg.ok ? cfg.turnstileSiteKey : "";
   }
 
   function isPlainObject(value) {
@@ -561,7 +597,88 @@
     };
   }
 
-  async function placeOrder(input, idempotencyKey) {
+  function mapEdgeErrorResponse(status, data, retryAfterHeader) {
+    var serverCode =
+      isPlainObject(data) && typeof data.code === "string" ? data.code.trim() : "";
+    var serverMsg =
+      isPlainObject(data) && typeof data.error === "string" ? data.error.trim() : "";
+
+    if (status === 429 || serverCode === "rate_limited") {
+      var retrySec = Number(retryAfterHeader);
+      if (!Number.isFinite(retrySec) || retrySec <= 0) {
+        retrySec =
+          isPlainObject(data) && Number.isFinite(Number(data.retry_after_seconds))
+            ? Number(data.retry_after_seconds)
+            : 0;
+      }
+      var mins = retrySec > 0 ? Math.max(1, Math.ceil(retrySec / 60)) : 0;
+      return {
+        code: "rate_limited",
+        retryAfterSeconds: retrySec > 0 ? Math.ceil(retrySec) : 0,
+        error:
+          mins > 0
+            ? "Too many order attempts right now. Please wait about " +
+              mins +
+              (mins === 1 ? " minute" : " minutes") +
+              " and try again."
+            : "Too many order attempts right now. Please wait a few minutes and try again.",
+      };
+    }
+
+    if (status === 403 || serverCode === "bot_check_failed") {
+      return {
+        code: "bot_check_failed",
+        error:
+          serverMsg ||
+          "Security verification expired or failed. Please complete the check again and retry.",
+      };
+    }
+
+    if (status === 413 || serverCode === "payload_too_large") {
+      return {
+        code: "validation",
+        error: "Your order request was too large. Please review your notes and try again.",
+      };
+    }
+
+    if (
+      status === 503 ||
+      serverCode === "bot_check_unavailable" ||
+      serverCode === "rate_limit_unavailable" ||
+      serverCode === "service_unavailable"
+    ) {
+      return {
+        code: serverCode || "bot_check_unavailable",
+        error:
+          "Order verification is temporarily unavailable. Your cart is saved — please try again shortly.",
+      };
+    }
+
+    var knownCodes = {
+      closed: true,
+      sold_out: true,
+      price_not_set: true,
+      idempotency_conflict: true,
+      invalid_key: true,
+      validation: true,
+      invalid_cart: true,
+    };
+    if (knownCodes[serverCode] && serverMsg) {
+      return { code: serverCode, error: serverMsg };
+    }
+
+    if (serverMsg) {
+      return mapRpcError(serverMsg);
+    }
+
+    return {
+      code: "server_error",
+      error:
+        "Could not complete your order right now. Your cart is preserved — please try again.",
+    };
+  }
+
+  async function placeOrder(input, idempotencyKey, turnstileToken) {
     var built = buildOrderParams(input, idempotencyKey);
     if (!built.ok) {
       return {
@@ -571,35 +688,79 @@
       };
     }
 
-    var client = getClient();
-    if (!client || typeof client.rpc !== "function") {
+    var trimmedToken =
+      typeof turnstileToken === "string" ? turnstileToken.trim() : "";
+    if (!trimmedToken || trimmedToken.length > MAX_TURNSTILE_TOKEN_LENGTH) {
+      return {
+        ok: false,
+        code: "bot_check_required",
+        error:
+          "Please complete the security verification before placing your order.",
+      };
+    }
+
+    var cfg = getOrderEndpointConfig();
+    if (!cfg.ok) {
       return {
         ok: false,
         code: "unconfigured",
         error:
-          "Ordering service is currently unavailable. Your cart is preserved — please try again later.",
+          "Ordering service is not configured yet. Your cart is preserved — please try again later.",
       };
     }
 
+    if (typeof global.fetch !== "function") {
+      return {
+        ok: false,
+        code: "network",
+        error:
+          "Your browser cannot submit orders securely right now. Your cart is preserved.",
+      };
+    }
+
+    var requestBody = Object.assign({}, built.params, {
+      turnstile_token: trimmedToken,
+    });
+
     try {
-      var res = await client.rpc("place_order", built.params);
-      if (res && res.error) {
-        var mapped = mapRpcError(res.error);
-        return {
-          ok: false,
-          code: mapped.code,
-          error: mapped.error,
-        };
+      var res = await global.fetch(cfg.endpointUrl, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          apikey: cfg.publishableKey,
+        },
+        body: JSON.stringify(requestBody),
+      });
+
+      var rawText = await res.text();
+      var parsed = null;
+      if (rawText) {
+        try {
+          parsed = JSON.parse(rawText);
+        } catch (_parseErr) {
+          parsed = null;
+        }
       }
-      if (!res) {
+
+      if (!res.ok) {
+        var retryAfter =
+          res.headers && typeof res.headers.get === "function"
+            ? res.headers.get("retry-after")
+            : null;
+        var mapped = mapEdgeErrorResponse(res.status, parsed, retryAfter);
+        return Object.assign({ ok: false }, mapped);
+      }
+
+      if (!parsed || (isPlainObject(parsed) && parsed.ok === false)) {
         return {
           ok: false,
           code: "malformed_response",
           error:
-            "No confirmation received from the server. Your cart is preserved — please retry safely.",
+            "Unexpected confirmation received from the server. Your cart is preserved — please retry safely.",
         };
       }
-      return normalizeOrderConfirmation(res.data);
+
+      return normalizeOrderConfirmation(parsed);
     } catch (err) {
       var mappedErr = mapRpcError(err);
       return {
@@ -619,6 +780,8 @@
     MAX_ITEM_ENTRIES: MAX_ITEM_ENTRIES,
     MIN_QTY: MIN_QTY,
     MAX_QTY: MAX_QTY,
+    getTurnstileSiteKey: getTurnstileSiteKey,
+    getOrderEndpointConfig: getOrderEndpointConfig,
     isValidIdempotencyKey: isValidIdempotencyKey,
     generateIdempotencyKey: generateIdempotencyKey,
     buildPayloadDigest: buildPayloadDigest,

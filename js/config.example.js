@@ -13,4 +13,9 @@
 window.CHAMPARAN_CONFIG = {
   supabaseUrl: "YOUR_SUPABASE_PROJECT_URL",
   supabasePublishableKey: "YOUR_SUPABASE_PUBLISHABLE_KEY",
+  // Public Cloudflare Turnstile site key (NOT the secret key).
+  // For isolated staging testing, Cloudflare's official always-pass test key is:
+  //   "1x00000000000000000000AA"
+  // Replace with your real domain-scoped site key before production launch.
+  turnstileSiteKey: "YOUR_TURNSTILE_SITE_KEY",
 };
