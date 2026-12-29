@@ -100,41 +100,21 @@
             </p>
             <div class="hero-actions">
               <a class="btn btn-primary" href="#menu">View Menu</a>
-              <a class="btn btn-secondary" href="#contact" data-order-trigger>
+              <a class="btn btn-secondary" href="#menu">
                 Order Now
               </a>
             </div>
           </div>
 
-          <!--
-            Replace placeholder below with real food photography:
-            <img src="images/hero-spread.jpg" alt="Representative spread of homely thalis and meals from Champaran Kitchen" width="1200" height="825" fetchpriority="high" />
-          -->
           <div class="hero-media">
-            <div
-              class="photo-frame photo-frame-hero"
-              role="img"
-              aria-label="Temporary representative photo placeholder for the overall Champaran Kitchen food spread"
-            >
-              <div class="photo-placeholder">
-                <svg
-                  class="placeholder-icon"
-                  width="26"
-                  height="26"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  aria-hidden="true"
-                >
-                  <circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.3" />
-                  <circle cx="12" cy="12" r="5" stroke="currentColor" stroke-width="1.2" stroke-dasharray="2.5 2.5" />
-                </svg>
-                <p class="placeholder-label">Representative photo placeholder</p>
-                <p class="placeholder-title">Overall Food Spread</p>
-                <p class="placeholder-meta">
-                  Aspect ratio 16:11 &middot; Replace with
-                  <code>images/hero-spread.jpg</code>
-                </p>
-              </div>
+            <div class="photo-frame photo-frame-hero">
+              <img
+                src="images/hero-thali.jpg"
+                alt="Freshly prepared Champaran Kitchen thali with mutton curry, chapatis, rice, and salad"
+                width="1536"
+                height="1110"
+                fetchpriority="high"
+              />
             </div>
           </div>
         </div>
@@ -355,23 +335,27 @@
       <section class="section about-section" id="about" aria-labelledby="about-heading">
         <div class="container about-grid">
           <div class="about-media">
-            <!--
-              Replace placeholder below with real shop or meal preparation photo:
-              <img src="images/about-meal.jpg" alt="Freshly prepared meal at Champaran Kitchen" width="900" height="675" loading="lazy" />
-            -->
-            <div
-              class="photo-frame photo-frame-about"
-              role="img"
-              aria-label="Temporary photo placeholder for Champaran Kitchen meal or kitchen view"
-            >
-              <div class="photo-placeholder photo-placeholder-compact">
-                <p class="placeholder-label">Temporary photo placeholder</p>
-                <p class="placeholder-title">Kitchen or Homely Meal</p>
-                <p class="placeholder-meta">
-                  Aspect ratio 4:3 &middot; <code>images/about-meal.jpg</code>
-                </p>
-              </div>
+            <div class="about-gallery">
+              <figure class="photo-frame photo-frame-interior">
+                <img
+                  src="images/shop-interior-1.jpg"
+                  alt="Champaran Kitchen indoor dining corner with wooden wall paneling and seating"
+                  width="676"
+                  height="1200"
+                  loading="lazy"
+                />
+              </figure>
+              <figure class="photo-frame photo-frame-interior">
+                <img
+                  src="images/shop-interior-2.jpg"
+                  alt="Cozy seating area inside Champaran Kitchen in Katraj, Pune"
+                  width="669"
+                  height="1200"
+                  loading="lazy"
+                />
+              </figure>
             </div>
+            <p class="photo-caption">Inside our Katraj kitchen &amp; seating area</p>
           </div>
 
           <div class="about-content">
@@ -409,16 +393,16 @@
               Visit or get in touch
             </h2>
             <p class="body-text">
-              Our exact address, phone number, and opening hours will be added
-              here shortly.
+              Order online during active Lunch and Dinner hours, or call /
+              WhatsApp us for directions and enquiries.
             </p>
 
             <div class="order-note" id="order-note" tabindex="-1">
-              <p class="order-note-title">Order Now</p>
+              <p class="order-note-title">Order Online</p>
               <p class="order-note-text">
-                Direct ordering details are not live on this page yet. Please
-                check back once Champaran Kitchen&rsquo;s phone number and
-                location details are updated here.
+                Orders are accepted online from the Daily Thali Menu above during
+                active Lunch (12:00 PM &ndash; 4:00 PM IST) and Dinner
+                (8:00 PM &ndash; 11:00 PM IST) hours.
               </p>
             </div>
           </div>
@@ -427,23 +411,46 @@
             <dl class="info-list">
               <div class="info-item">
                 <dt class="info-label">Address</dt>
-                <dd class="info-value placeholder-text">
-                  [Shop address placeholder — Pune, Maharashtra]
+                <dd class="info-value">
+                  Bhartiya Vidyapeeth, Back Gate, Mini Bekki, Opposite to D Smoke, Katraj, Pune
                 </dd>
               </div>
               <div class="info-item">
-                <dt class="info-label">Phone / Orders</dt>
-                <dd class="info-value placeholder-text">
-                  [Phone number placeholder]
+                <dt class="info-label">Phone / WhatsApp</dt>
+                <dd class="info-value">
+                  <a href="tel:+918208546923">+91 82085 46923</a>
+                  &middot;
+                  <a href="https://wa.me/918208546923" target="_blank" rel="noopener noreferrer">WhatsApp</a>
                 </dd>
               </div>
               <div class="info-item">
                 <dt class="info-label">Hours</dt>
-                <dd class="info-value placeholder-text">
-                  [Opening hours placeholder]
+                <dd class="info-value">
+                  Lunch: 12:00 PM &ndash; 4:00 PM IST<br />
+                  Dinner: 8:00 PM &ndash; 11:00 PM IST
                 </dd>
               </div>
             </dl>
+
+            <figure class="storefront-card">
+              <div class="photo-frame photo-frame-storefront">
+                <img
+                  src="images/shop-exterior.jpg"
+                  alt="Champaran Kitchen storefront entrance above New Angan Pan Shop near Bhartiya Vidyapeeth Back Gate, Katraj"
+                  width="825"
+                  height="1200"
+                  loading="lazy"
+                />
+              </div>
+              <figcaption class="storefront-caption">
+                <strong class="storefront-title">How to spot us</strong>
+                <span>
+                  Entrance stairs right below the
+                  <span lang="mr">चंपारण मटण &amp; करी</span> board, above New
+                  Angan Pan Shop, opposite D Smoke.
+                </span>
+              </figcaption>
+            </figure>
           </div>
         </div>
       </section>
@@ -485,15 +492,17 @@
             <li><a href="#menu">Menu</a></li>
             <li><a href="#about">About</a></li>
             <li><a href="#contact">Contact</a></li>
-            <li><a href="owner.html">Owner Dashboard (Prototype)</a></li>
+            <li><a href="owner.html">Owner Dashboard</a></li>
           </ul>
         </nav>
 
         <div class="footer-contact">
           <h3 class="footer-heading">Contact</h3>
-          <ul class="footer-list footer-placeholders">
-            <li>[Shop address placeholder — Pune]</li>
-            <li>[Phone number placeholder]</li>
+          <ul class="footer-list">
+            <li>Bhartiya Vidyapeeth, Back Gate, Mini Bekki, Opposite to D Smoke, Katraj, Pune</li>
+            <li><a href="tel:+918208546923">+91 82085 46923</a> &middot; <a href="https://wa.me/918208546923" target="_blank" rel="noopener noreferrer">WhatsApp</a></li>
+            <li>Lunch: 12:00 PM &ndash; 4:00 PM IST</li>
+            <li>Dinner: 8:00 PM &ndash; 11:00 PM IST</li>
           </ul>
         </div>
       </div>

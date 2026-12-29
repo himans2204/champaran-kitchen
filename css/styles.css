@@ -511,6 +511,71 @@ html:not(.js) .site-nav {
   aspect-ratio: 4 / 3;
 }
 
+.about-gallery {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.85rem;
+}
+
+.photo-frame-interior {
+  aspect-ratio: 3 / 4;
+  margin: 0;
+}
+
+.photo-frame-interior > img {
+  object-position: center 44%;
+}
+
+.photo-caption {
+  margin-top: 0.65rem;
+  font-size: 0.875rem;
+  color: var(--ink-muted);
+  font-style: italic;
+}
+
+.storefront-card {
+  margin: 1.25rem 0 0;
+  display: grid;
+  grid-template-columns: 120px 1fr;
+  gap: 1rem;
+  align-items: center;
+  padding: 0.75rem;
+  background-color: var(--bg-cream);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
+}
+
+@media (min-width: 520px) {
+  .storefront-card {
+    grid-template-columns: 148px 1fr;
+    gap: 1.25rem;
+    padding: 0.85rem;
+  }
+}
+
+.photo-frame-storefront {
+  aspect-ratio: 3 / 4;
+}
+
+.photo-frame-storefront > img {
+  object-position: center 48%;
+}
+
+.storefront-caption {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  font-size: 0.94rem;
+  color: var(--ink-body);
+  line-height: 1.5;
+}
+
+.storefront-title {
+  font-family: var(--font-heading);
+  font-size: 1rem;
+  color: var(--ink-primary);
+}
+
 @media (min-width: 900px) {
   .photo-frame-hero {
     max-height: 410px;
