@@ -27,6 +27,7 @@
   var PLACEHOLDER_KEY = "YOUR_SUPABASE_PUBLISHABLE_KEY";
   var PLACEHOLDER_SITE_KEY = "YOUR_TURNSTILE_SITE_KEY";
   var MAX_TURNSTILE_TOKEN_LENGTH = 2048;
+  var REQUEST_TIMEOUT_MS = 20000;
 
   var MIN_NAME_LENGTH = 2;
   var MAX_NAME_LENGTH = 120;
@@ -78,6 +79,10 @@
 
   function isPlainObject(value) {
     return value !== null && typeof value === "object" && !Array.isArray(value);
+  }
+
+  function codePointLength(value) {
+    return Array.from(value).length;
   }
 
   function isValidIdempotencyKey(value) {
@@ -237,7 +242,7 @@
     }
 
     var name = typeof input.name === "string" ? input.name.trim() : "";
-    if (name.length < MIN_NAME_LENGTH || name.length > MAX_NAME_LENGTH) {
+    if (codePointLength(name) < MIN_NAME_LENGTH || codePointLength(name) > MAX_NAME_LENGTH) {
       return {
         ok: false,
         code: "validation",
@@ -270,14 +275,14 @@
     if (orderType === "delivery") {
       var trimmedAddr =
         typeof input.address === "string" ? input.address.trim() : "";
-      if (trimmedAddr.length < MIN_ADDRESS_LENGTH) {
+      if (codePointLength(trimmedAddr) < MIN_ADDRESS_LENGTH) {
         return {
           ok: false,
           code: "validation",
           error: "Please enter your full delivery address (at least 10 characters).",
         };
       }
-      if (trimmedAddr.length > MAX_ADDRESS_LENGTH) {
+      if (codePointLength(trimmedAddr) > MAX_ADDRESS_LENGTH) {
         return {
           ok: false,
           code: "validation",
@@ -289,7 +294,7 @@
 
     var instructions =
       typeof input.instructions === "string" ? input.instructions.trim() : "";
-    if (instructions.length > MAX_INSTRUCTIONS_LENGTH) {
+    if (codePointLength(instructions) > MAX_INSTRUCTIONS_LENGTH) {
       return {
         ok: false,
         code: "validation",
@@ -625,6 +630,14 @@
       };
     }
 
+    if (serverCode === "origin_forbidden") {
+      return {
+        code: "origin_forbidden",
+        error:
+          "Ordering is not allowed from this site address. Please open the official Champaran Kitchen website and try again.",
+      };
+    }
+
     if (status === 403 || serverCode === "bot_check_failed") {
       return {
         code: "bot_check_failed",
@@ -722,15 +735,38 @@
       turnstile_token: trimmedToken,
     });
 
+    var controller =
+      typeof global.AbortController === "function"
+        ? new global.AbortController()
+        : null;
+    var didTimeout = false;
+    var timeoutId = null;
+    var fetchInit = {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        apikey: cfg.publishableKey,
+      },
+      body: JSON.stringify(requestBody),
+    };
+    if (
+      controller &&
+      typeof global.setTimeout === "function" &&
+      typeof global.clearTimeout === "function"
+    ) {
+      fetchInit.signal = controller.signal;
+      timeoutId = global.setTimeout(function () {
+        didTimeout = true;
+        try {
+          controller.abort();
+        } catch (_abortErr) {
+          // Ignore abort error
+        }
+      }, REQUEST_TIMEOUT_MS);
+    }
+
     try {
-      var res = await global.fetch(cfg.endpointUrl, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          apikey: cfg.publishableKey,
-        },
-        body: JSON.stringify(requestBody),
-      });
+      var res = await global.fetch(cfg.endpointUrl, fetchInit);
 
       var rawText = await res.text();
       var parsed = null;
@@ -762,12 +798,24 @@
 
       return normalizeOrderConfirmation(parsed);
     } catch (err) {
+      if (didTimeout || (err && err.name === "AbortError")) {
+        return {
+          ok: false,
+          code: "timeout",
+          error:
+            "The request timed out before confirmation was received. Your order may still have been placed — your cart and submission key are preserved so retrying will not create a duplicate order.",
+        };
+      }
       var mappedErr = mapRpcError(err);
       return {
         ok: false,
         code: mappedErr.code,
         error: mappedErr.error,
       };
+    } finally {
+      if (timeoutId !== null && typeof global.clearTimeout === "function") {
+        global.clearTimeout(timeoutId);
+      }
     }
   }
 
@@ -780,6 +828,7 @@
     MAX_ITEM_ENTRIES: MAX_ITEM_ENTRIES,
     MIN_QTY: MIN_QTY,
     MAX_QTY: MAX_QTY,
+    REQUEST_TIMEOUT_MS: REQUEST_TIMEOUT_MS,
     getTurnstileSiteKey: getTurnstileSiteKey,
     getOrderEndpointConfig: getOrderEndpointConfig,
     isValidIdempotencyKey: isValidIdempotencyKey,

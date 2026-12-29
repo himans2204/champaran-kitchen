@@ -1428,6 +1428,13 @@
       "No online payment gateway is connected. UPI and Cash on Delivery are recorded as payment preferences only.";
     totalsPanel.appendChild(miniNote);
 
+    const privacyNote = document.createElement("p");
+    privacyNote.className = "field-hint";
+    privacyNote.id = "checkout-privacy-notice";
+    privacyNote.textContent =
+      "Your name, mobile number, and delivery address (when choosing Delivery) are collected only to prepare and fulfill your order and contact you about it.";
+    totalsPanel.appendChild(privacyNote);
+
     layout.append(formPanel, totalsPanel);
     orderFlowBody.appendChild(layout);
   }

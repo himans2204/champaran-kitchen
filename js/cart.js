@@ -454,11 +454,13 @@
         ? form.paymentPreference
         : "";
 
+    const codePointLength = (value) => Array.from(value).length;
+
     if (!name) {
       errors.name = "Please enter your full name.";
-    } else if (name.length < MIN_NAME_LENGTH) {
+    } else if (codePointLength(name) < MIN_NAME_LENGTH) {
       errors.name = "Name must be at least 2 characters.";
-    } else if (name.length > MAX_NAME_LENGTH) {
+    } else if (codePointLength(name) > MAX_NAME_LENGTH) {
       errors.name = "Name must be 120 characters or fewer.";
     }
 
@@ -476,15 +478,15 @@
     if (orderType === "delivery") {
       if (!address) {
         errors.address = "Please enter your full delivery address.";
-      } else if (address.length < MIN_ADDRESS_LENGTH) {
+      } else if (codePointLength(address) < MIN_ADDRESS_LENGTH) {
         errors.address =
           "Please provide a complete address (building/flat, street, area, landmark).";
-      } else if (address.length > MAX_ADDRESS_LENGTH) {
+      } else if (codePointLength(address) > MAX_ADDRESS_LENGTH) {
         errors.address = "Delivery address must be 500 characters or fewer.";
       }
     }
 
-    if (instructions.length > MAX_INSTRUCTIONS_LENGTH) {
+    if (codePointLength(instructions) > MAX_INSTRUCTIONS_LENGTH) {
       errors.instructions =
         "Special instructions must be 500 characters or fewer.";
     }
